@@ -99,8 +99,8 @@ const needsLightsSpacer = computed(() => isMac() && !sidebarVisible.value)
     <div class="tb-center">
       <button class="status-capsule glass" :class="{ copied }" @click="copyHost" title="Copy proxy address">
         <span class="rec-dot" :class="{ live: isRecording }" />
-        <span class="sc-state">{{ isRecording ? 'Recording' : 'Paused' }}</span>
-        <span class="sc-sep" />
+        <span class="sc-state sc-wide">{{ isRecording ? 'Recording' : 'Paused' }}</span>
+        <span class="sc-sep sc-wide" />
         <span class="sc-host">{{ copied ? 'Copied' : proxyHost }}</span>
         <Check v-if="copied" :size="12" :stroke-width="2.5" class="sc-icon" />
         <Copy v-else :size="12" :stroke-width="1.75" class="sc-icon dim" />
@@ -114,48 +114,55 @@ const needsLightsSpacer = computed(() => isMac() && !sidebarVisible.value)
 
     <div class="tb-right">
       <div class="cap-group glass">
-        <button v-if="showBreakpointsBtn" class="cap-btn icon-only" :class="{ on: anyBreakpointActive }"
+        <button v-if="showBreakpointsBtn" class="cap-btn labeled" :class="{ on: anyBreakpointActive }"
                 @click="open(showBreakpointModal)" title="Breakpoints (⌘⇧B)">
           <CircleDot :size="16" :stroke-width="1.75" />
+          <span class="cap-label">Breakpoints</span>
           <span v-if="anyBreakpointActive" class="active-pip" />
         </button>
-        <button v-if="showMapLocalBtn" class="cap-btn icon-only"
+        <button v-if="showMapLocalBtn" class="cap-btn labeled"
                 :class="agentMapLocalActive ? 'warn' : { on: anyMapLocalActive }"
                 @click="open(showMapModal)"
                 :title="agentMapLocalActive ? 'Map Local — an agent is mocking traffic' : 'Map Local (⌘⇧M)'">
           <FileSymlink :size="16" :stroke-width="1.75" />
+          <span class="cap-label">Map Local</span>
           <span v-if="anyMapLocalActive || agentMapLocalActive" class="active-pip" />
         </button>
-        <button v-if="showMapRemoteBtn" class="cap-btn icon-only"
+        <button v-if="showMapRemoteBtn" class="cap-btn labeled"
                 :class="agentMapRemoteActive ? 'warn' : { on: anyMapRemoteActive }"
                 @click="open(showMapRemoteModal)"
                 :title="agentMapRemoteActive ? 'Map Remote — an agent is rewriting traffic' : 'Map Remote (⌘⇧E)'">
           <ArrowLeftRight :size="16" :stroke-width="1.75" />
+          <span class="cap-label">Map Remote</span>
           <span v-if="anyMapRemoteActive || agentMapRemoteActive" class="active-pip" />
         </button>
-        <button v-if="showHighlightBtn" class="cap-btn icon-only" :class="{ on: anyHighlightActive }"
+        <button v-if="showHighlightBtn" class="cap-btn labeled" :class="{ on: anyHighlightActive }"
                 @click="open(showHighlightModal)" title="Highlight Rules (⌘⇧H)">
           <Highlighter :size="16" :stroke-width="1.75" />
+          <span class="cap-label">Highlight</span>
           <span v-if="anyHighlightActive" class="active-pip" />
         </button>
-        <button v-if="showScriptBtn" class="cap-btn icon-only" :class="{ on: anyScriptEnabled }"
+        <button v-if="showScriptBtn" class="cap-btn labeled" :class="{ on: anyScriptEnabled }"
                 @click="open(showScriptingModal)" title="Scripts (⌘⇧S)">
           <SquareCode :size="16" :stroke-width="1.75" />
+          <span class="cap-label">Scripts</span>
           <span v-if="anyScriptEnabled" class="active-pip" />
         </button>
       </div>
 
       <div v-if="showVpnModeBtn || showCertificatesBtn" class="cap-group glass">
-        <button v-if="showVpnModeBtn" class="cap-btn icon-only"
+        <button v-if="showVpnModeBtn" class="cap-btn labeled"
                 :class="{ on: vpnReady, pulsing: wgStatus === 'starting' }"
                 @click="openVpnMode()" title="VPN Mode — connect a device without proxy settings (⌘⇧V)">
           <Shield :size="16" :stroke-width="1.75" />
+          <span class="cap-label">VPN</span>
           <span v-if="vpnReady" class="active-pip" />
         </button>
-        <button v-if="showCertificatesBtn" ref="certBtn" class="cap-btn icon-only"
+        <button v-if="showCertificatesBtn" ref="certBtn" class="cap-btn labeled"
                 :class="{ pressed: showCertMenu }"
                 @click="showCertMenu = !showCertMenu" title="Install Certificate">
           <ShieldCheck :size="16" :stroke-width="1.75" />
+          <span class="cap-label">Certificate</span>
         </button>
       </div>
 
@@ -184,11 +191,12 @@ const needsLightsSpacer = computed(() => isMac() && !sidebarVisible.value)
   flex-shrink: 0;
   background: var(--bg-main);
   user-select: none;
+  container-type: inline-size;
 }
 .toolbar.is-mac { -webkit-app-region: drag; }
 .lights-spacer { width: 68px; flex-shrink: 0; }
 
-.tb-left, .tb-right { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.tb-left, .tb-right { display: flex; align-items: center; gap: 8px; flex: 1 1 0; }
 .tb-right { justify-content: flex-end; }
 .tb-center { display: flex; justify-content: center; flex: 0 1 auto; min-width: 0; }
 
@@ -200,10 +208,14 @@ const needsLightsSpacer = computed(() => isMac() && !sidebarVisible.value)
 .rec-btn.is-rec    { color: var(--error); }
 .rec-btn.is-paused { color: var(--success); }
 
-/* Tiny indicator under an icon when that tool has active rules */
+/* Tool buttons show their name next to the icon; it folds away when the toolbar is narrow */
+.cap-btn.labeled { padding: 0 10px 0 8px; }
+.cap-label { line-height: 1; }
+
+/* Tiny indicator on the icon's corner when that tool has active rules */
 .active-pip {
-  position: absolute; bottom: 3px; left: 50%;
-  width: 4px; height: 4px; margin-left: -2px;
+  position: absolute; top: 5px; left: 21px;
+  width: 5px; height: 5px;
   border-radius: 50%; background: currentColor;
 }
 
@@ -230,7 +242,16 @@ const needsLightsSpacer = computed(() => isMac() && !sidebarVisible.value)
 .status-capsule:hover .sc-icon.dim { color: var(--fg-muted); }
 .sc-count { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
 
-@media (max-width: 1180px) {
+@container (max-width: 1240px) {
   .sc-count, .sc-count-sep { display: none; }
+}
+/* Labels win over the status word: the dot and the pause button already show the state */
+@container (max-width: 1120px) {
+  .sc-wide { display: none; }
+}
+@container (max-width: 999px) {
+  .cap-label { display: none; }
+  .cap-btn.labeled { padding: 0; width: 30px; }
+  .active-pip { top: auto; bottom: 3px; left: 50%; width: 4px; height: 4px; margin-left: -2px; }
 }
 </style>
