@@ -42,7 +42,15 @@ import {
 } from '../store.js'
 import { sidebarVisible, toggleSidebar, isMac } from '../composables/useLayout.js'
 
-const open = (flag) => { closeAllModals(); flag.value = true }
+// Templates auto-unwrap refs, so the template passes a name rather than the ref itself
+const modalFlags = {
+  breakpoints: showBreakpointModal,
+  mapLocal: showMapModal,
+  mapRemote: showMapRemoteModal,
+  highlight: showHighlightModal,
+  scripts: showScriptingModal,
+}
+const open = (name) => { closeAllModals(); modalFlags[name].value = true }
 
 const copied = ref(false)
 const copyHost = () => {
@@ -115,14 +123,14 @@ const needsLightsSpacer = computed(() => isMac() && !sidebarVisible.value)
     <div class="tb-right">
       <div class="cap-group glass">
         <button v-if="showBreakpointsBtn" class="cap-btn labeled" :class="{ on: anyBreakpointActive }"
-                @click="open(showBreakpointModal)" title="Breakpoints (⌘⇧B)">
+                @click="open('breakpoints')" title="Breakpoints (⌘⇧B)">
           <CircleDot :size="16" :stroke-width="1.75" />
           <span class="cap-label">Breakpoints</span>
           <span v-if="anyBreakpointActive" class="active-pip" />
         </button>
         <button v-if="showMapLocalBtn" class="cap-btn labeled"
                 :class="agentMapLocalActive ? 'warn' : { on: anyMapLocalActive }"
-                @click="open(showMapModal)"
+                @click="open('mapLocal')"
                 :title="agentMapLocalActive ? 'Map Local — an agent is mocking traffic' : 'Map Local (⌘⇧M)'">
           <FileSymlink :size="16" :stroke-width="1.75" />
           <span class="cap-label">Map Local</span>
@@ -130,20 +138,20 @@ const needsLightsSpacer = computed(() => isMac() && !sidebarVisible.value)
         </button>
         <button v-if="showMapRemoteBtn" class="cap-btn labeled"
                 :class="agentMapRemoteActive ? 'warn' : { on: anyMapRemoteActive }"
-                @click="open(showMapRemoteModal)"
+                @click="open('mapRemote')"
                 :title="agentMapRemoteActive ? 'Map Remote — an agent is rewriting traffic' : 'Map Remote (⌘⇧E)'">
           <ArrowLeftRight :size="16" :stroke-width="1.75" />
           <span class="cap-label">Map Remote</span>
           <span v-if="anyMapRemoteActive || agentMapRemoteActive" class="active-pip" />
         </button>
         <button v-if="showHighlightBtn" class="cap-btn labeled" :class="{ on: anyHighlightActive }"
-                @click="open(showHighlightModal)" title="Highlight Rules (⌘⇧H)">
+                @click="open('highlight')" title="Highlight Rules (⌘⇧H)">
           <Highlighter :size="16" :stroke-width="1.75" />
           <span class="cap-label">Highlight</span>
           <span v-if="anyHighlightActive" class="active-pip" />
         </button>
         <button v-if="showScriptBtn" class="cap-btn labeled" :class="{ on: anyScriptEnabled }"
-                @click="open(showScriptingModal)" title="Scripts (⌘⇧S)">
+                @click="open('scripts')" title="Scripts (⌘⇧S)">
           <SquareCode :size="16" :stroke-width="1.75" />
           <span class="cap-label">Scripts</span>
           <span v-if="anyScriptEnabled" class="active-pip" />
