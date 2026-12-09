@@ -255,8 +255,12 @@ function setupIPC () {
     }
   })
 
-  ipcMain.on('theme:changed', (_e, id) => {
+  ipcMain.on('theme:changed', (_e, id, appearance) => {
     currentTheme = id
+    // Native chrome (macOS sidebar vibrancy, menus, dialogs) follows the OS
+    // appearance unless told otherwise. Pin it to the app theme so a Light
+    // theme on a dark-mode Mac doesn't get a dark blur behind its sidebar.
+    nativeTheme.themeSource = ['light', 'dark'].includes(appearance) ? appearance : 'system'
     if (process.platform === 'win32' && win) {
       const colors = overlayColorsFor(id)
       win.setTitleBarOverlay({ ...colors, height: 38 })

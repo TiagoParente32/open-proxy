@@ -618,7 +618,7 @@ body { margin: 0; padding: 0; }
 .splitpanes.custom-theme .splitpanes__pane { background-color: var(--bg-main); }
 /* Let the window background (native vibrancy on macOS) show around the floating sidebar */
 .splitpanes.custom-theme .splitpanes__pane.sidebar-pane { background-color: transparent; }
-.splitpanes.shell > .splitpanes__splitter { background-color: transparent !important; }
+.splitpanes.shell > .splitpanes__splitter { background-color: var(--bg-main) !important; }
 .content-pane { min-width: 0; }
 .content { display: flex; flex-direction: column; height: 100%; min-width: 0; background: var(--bg-main); }
 .splitpanes.custom-theme .splitpanes__splitter { background-color: var(--border); transition: background-color 0.2s; }

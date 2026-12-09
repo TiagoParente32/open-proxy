@@ -21,7 +21,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   proxyHttp2Sync:         (val)  => ipcRenderer.send('menu:proxyHttp2Sync', val),
   proxyUpstreamCertSync:  (val)  => ipcRenderer.send('menu:proxyUpstreamCertSync', val),
   proxyHostFilterModeSync: (mode)=> ipcRenderer.send('menu:proxyHostFilterModeSync', mode),
-  themeChanged:     (id)         => ipcRenderer.send('theme:changed', id),
+  themeChanged:     (id, appearance) => ipcRenderer.send('theme:changed', id, appearance),
   onSetTheme:       (cb)         => ipcRenderer.on('theme:set', (_e, id) => cb(id)),
   onMaximizeChange: (cb)         => ipcRenderer.on('window:maximized', (_e, v) => cb(v)),
   toolbarSyncToMain: (vis)       => ipcRenderer.send('toolbar:syncToMain', vis),

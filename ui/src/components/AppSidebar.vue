@@ -135,7 +135,7 @@ const deviceIcon = (type) => (type === 'local' ? Laptop : type === 'vpn' ? Shiel
 
 <template>
   <div class="sidebar-shell">
-    <aside class="sidebar glass">
+    <aside class="sidebar">
       <!-- Traffic lights live here on macOS; the strip is also a window drag handle -->
       <div class="sb-top" :class="{ mac: isMac() }" />
 
@@ -243,16 +243,23 @@ const deviceIcon = (type) => (type === 'local' ? Laptop : type === 'vpn' ? Shiel
 </template>
 
 <style scoped>
-/* The pane itself is transparent; the sidebar floats inside it as a glass panel */
+/* The sidebar is a panel in the content colour, inset evenly on every side,
+   so both halves of the window read as one surface. Only a hairline edge and
+   a soft shadow set it apart. */
 .sidebar-shell {
   height: 100%;
-  padding: 8px 0 8px 8px;
+  padding: 8px;
   box-sizing: border-box;
+  background: var(--bg-main);
 }
 .sidebar {
   display: flex; flex-direction: column;
   height: 100%;
   border-radius: 16px;
+  background: var(--bg-main);
+  border: 0.5px solid var(--glass-edge);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  box-sizing: border-box;
   overflow: hidden;
   user-select: none;
   text-align: left;

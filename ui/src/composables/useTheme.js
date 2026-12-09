@@ -120,7 +120,9 @@ export function applyTheme(id) {
   root.dataset.theme = id
   currentThemeId.value = id
   localStorage.setItem('openproxy-theme', id)
-  window.electronAPI?.themeChanged?.(id)
+  // System lets the OS decide; every other theme pins native chrome to its own appearance
+  const appearance = THEMES.find(th => th.id === id)?.auto ? 'system' : (themeEntry.dark ? 'dark' : 'light')
+  window.electronAPI?.themeChanged?.(id, appearance)
 }
 
 // One-time move to the redesigned theme. Everyone who updates lands on
