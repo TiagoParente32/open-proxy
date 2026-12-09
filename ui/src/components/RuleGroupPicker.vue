@@ -4,14 +4,14 @@
  * people who'd rather pick from a list than drag. "New group…" creates one
  * with this rule already in it and opens the naming card.
  *
- * A custom dropdown rather than a native <select>, like the method picker in
- * the Map Local omnibar, so it takes the app's theme and can show each
- * group's colour. `size="field"` matches the editors' text inputs; the
- * default is the compact row used next to a "GROUP" label.
+ * A custom pop-up button rather than a native <select>, so it can show each
+ * group's colour. `size="field"` fills a form row like the dialogs' .select;
+ * the default is a compact, content-sized button.
  */
 import { ref, computed, nextTick, onBeforeUnmount } from 'vue'
 import { groupHex } from '../composables/useRuleGroups'
 import GroupEditorPopover from './GroupEditorPopover.vue'
+import { ChevronsUpDown, Pencil, Check, Plus } from '@lucide/vue'
 
 const props = defineProps({
   rule: { type: Object, required: true },
@@ -77,31 +77,31 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             aria-haspopup="listbox" :aria-expanded="open" @click="toggle">
       <span class="rgp-dot" :class="{ 'rgp-dot--none': !current }"
             :style="current ? { background: groupHex(current.color) } : null"></span>
-      <span class="rgp-value">{{ current ? label(current) : 'No group' }}</span>
-      <svg class="rgp-chevron" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
-        <path d="M7 10l5 5 5-5z" fill="currentColor"/>
-      </svg>
+      <span class="rgp-value" :class="{ 'rgp-value--none': !current }">{{ current ? label(current) : 'No group' }}</span>
+      <ChevronsUpDown class="rgp-chevron" :size="12" :stroke-width="2.25" aria-hidden="true" />
     </button>
-    <button v-if="current" type="button" class="rgp-edit" title="Rename or recolour this group" @click="editCurrent">
-      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>
-      </svg>
+    <button v-if="current" type="button" class="btn sm icon btn-plain rgp-edit" title="Rename or recolour this group" @click="editCurrent">
+      <Pencil :size="13" :stroke-width="1.75" />
     </button>
   </div>
 
   <Teleport to="body">
     <div v-if="open" class="rgp-overlay" @click.stop="close"></div>
-    <div v-if="open" ref="menuEl" class="rgp-menu" :style="menuStyle" role="listbox" aria-label="Group">
-      <div class="rgp-option" :class="{ selected: !current }" role="option" :aria-selected="!current" @click="choose(null)">
+    <div v-if="open" ref="menuEl" class="glass-menu glass-strong rgp-menu" :style="menuStyle" role="listbox" aria-label="Group">
+      <div class="gm-item rgp-option" :class="{ selected: !current }" role="option" :aria-selected="!current" @click="choose(null)">
+        <span class="gm-check"><Check v-if="!current" :size="13" :stroke-width="2.5" /></span>
         <span class="rgp-dot rgp-dot--none"></span>No group
       </div>
-      <div v-for="g in ctl.groups.value" :key="g.id" class="rgp-option" :class="{ selected: isCurrent(g) }"
+      <div v-for="g in ctl.groups.value" :key="g.id" class="gm-item rgp-option" :class="{ selected: isCurrent(g) }"
            role="option" :aria-selected="isCurrent(g)" @click="choose(g.id)">
-        <span class="rgp-dot" :style="{ background: groupHex(g.color) }"></span>{{ label(g) }}
+        <span class="gm-check"><Check v-if="isCurrent(g)" :size="13" :stroke-width="2.5" /></span>
+        <span class="rgp-dot" :style="{ background: groupHex(g.color) }"></span>
+        <span class="rgp-label">{{ label(g) }}</span>
       </div>
-      <div class="rgp-sep"></div>
-      <div class="rgp-option rgp-option--new" role="option" @click="newGroup">
-        <span class="rgp-plus" aria-hidden="true">+</span>New group…
+      <div class="gm-sep"></div>
+      <div class="gm-item rgp-option" role="option" @click="newGroup">
+        <span class="gm-check"></span>
+        <Plus class="rgp-plus" :size="13" :stroke-width="2.25" aria-hidden="true" />New Group…
       </div>
     </div>
   </Teleport>
@@ -110,49 +110,39 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                       @close="editor = null" />
 </template>
 
-<style>
-/* Unscoped: the menu is teleported to <body>, outside this component's root.
-   The z-indices sit above the modal (99999), like the other group popovers. */
-.rgp-overlay { position: fixed; inset: 0; z-index: 100000; cursor: default; }
-.rgp-menu {
-  position: fixed; z-index: 100001; padding: 4px 0; max-height: 280px; overflow-y: auto;
-  background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px;
-  box-shadow: var(--shadow-lg);
-}
-.rgp-option {
-  display: flex; align-items: center; gap: 8px; padding: 8px 14px; font-size: 12px;
-  color: var(--fg-secondary); cursor: pointer; white-space: nowrap; transition: background 0.1s;
-}
-.rgp-option:hover { background: var(--surface-hover-strong); color: var(--fg-primary); }
-.rgp-option.selected { color: var(--fg-primary); font-weight: 600; }
-.rgp-option--new { color: var(--accent); }
-.rgp-plus { width: 9px; text-align: center; font-weight: 700; }
-.rgp-sep { height: 1px; background: var(--border); margin: 4px 0; }
-.rgp-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
-.rgp-dot--none { background: transparent; border: 1px solid var(--fg-muted); box-sizing: border-box; }
-</style>
-
 <style scoped>
-.rgp { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+/* The menu is teleported to <body>; its z-indices sit above the dialog
+   overlay (99999) — .glass-menu's own 9999 is for the main window. */
+.rgp-overlay { position: fixed; inset: 0; z-index: 100000; cursor: default; }
+.rgp-menu { z-index: 100001; min-width: 160px; max-height: 280px; overflow-y: auto; }
+.rgp-option { font-size: 13px; }
+.rgp-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rgp-plus { flex-shrink: 0; margin: 0 -2px; }
+.rgp-dot {
+  width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.15);
+}
+.rgp-dot--none { background: transparent; box-shadow: inset 0 0 0 1.25px var(--fg-muted); }
+.glass-menu .gm-item:hover .rgp-dot--none { box-shadow: inset 0 0 0 1.25px #fff; }
+
+.rgp { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 .rgp-trigger {
-  display: inline-flex; align-items: center; gap: 7px; max-width: 220px;
-  background: var(--bg-deepest); border: 1px solid var(--border); color: var(--fg-secondary);
-  padding: 5px 8px; border-radius: 5px; font-size: 11px; cursor: pointer; outline: none;
-  transition: border-color 0.2s; text-align: left; font-family: inherit;
+  display: inline-flex; align-items: center; gap: 7px; max-width: 220px; min-width: 0;
+  height: 24px; padding: 0 8px; box-sizing: border-box;
+  border: 0.5px solid var(--border); border-radius: 7px;
+  background: var(--bg-input); color: var(--fg-primary);
+  box-shadow: inset 0 0.5px 1px rgba(0, 0, 0, 0.06);
+  font: inherit; font-size: 12px; text-align: left;
+  cursor: default; outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
-.rgp-trigger:hover { color: var(--fg-primary); }
-.rgp-trigger:focus-visible, .rgp-trigger.open { border-color: var(--accent); }
+.rgp-trigger:focus-visible, .rgp-trigger.open { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .rgp-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rgp-value--none { color: var(--fg-muted); }
 .rgp-chevron { flex-shrink: 0; color: var(--fg-muted); }
-/* Same box as the editors' .pm-routing-input, so a row of fields lines up. */
-.rgp--field .rgp-trigger {
-  height: 38px; box-sizing: border-box; padding: 0 12px; border-radius: 6px; font-size: 13px;
-  min-width: 160px; color: var(--fg-primary);
-}
-.rgp-edit {
-  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
-  border-radius: 4px; border: 1px solid transparent; background: transparent; color: var(--fg-muted);
-  cursor: pointer; padding: 0;
-}
-.rgp-edit:hover { background: var(--surface-hover-strong); color: var(--fg-primary); }
+
+/* Fills a form row, the same box as the dialogs' .input / .select. */
+.rgp--field { flex: 1; width: 100%; }
+.rgp--field .rgp-trigger { flex: 1; max-width: none; height: 28px; padding: 0 9px 0 10px; border-radius: 8px; font-size: 12.5px; }
+.rgp-edit { flex-shrink: 0; }
 </style>

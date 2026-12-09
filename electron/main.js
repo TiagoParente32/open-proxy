@@ -1,6 +1,6 @@
 const {
   app, BrowserWindow, ipcMain, Tray, Menu,
-  nativeImage, dialog, shell,
+  nativeImage, dialog, shell, nativeTheme,
 } = require('electron')
 const path  = require('path')
 const fs    = require('fs')
@@ -59,7 +59,7 @@ let macosProxyActive = false
 let proxyHttp2       = true
 let proxyUpstreamCert = true
 let proxyHostFilterMode = 'ignore'
-let currentTheme = 'dark'
+let currentTheme = 'system'
 let toolbarVisibility = {
   vpnMode: true, breakpoints: true, mapLocal: true,
   mapRemote: true, highlights: true, scripts: false,
@@ -69,12 +69,20 @@ let toolbarVisibility = {
 
 // Windows titleBarOverlay colors per theme (bg = --bg-sidebar, symbol = --fg-muted)
 const OVERLAY_COLORS = {
-  dark:     { color: '#222223', symbolColor: '#8b949e' },
+  dark:     { color: '#2c2c2e', symbolColor: '#a1a1a6' },
   midnight: { color: '#161b22', symbolColor: '#8b949e' },
   ocean:    { color: '#132540', symbolColor: '#7da8c8' },
   crimson:  { color: '#200f13', symbolColor: '#a07080' },
   ember:    { color: '#e8e8e8', symbolColor: '#5c5c5c' },
-  light:    { color: '#f0f0f0', symbolColor: '#666666' },
+  light:    { color: '#f6f6f6', symbolColor: '#6e6e73' },
+}
+
+// The System theme follows the OS appearance, so its overlay does too.
+const overlayColorsFor = (id) => {
+  if (id === 'system' || id === 'macos') {
+    return nativeTheme.shouldUseDarkColors ? OVERLAY_COLORS.dark : OVERLAY_COLORS.light
+  }
+  return OVERLAY_COLORS[id] || OVERLAY_COLORS.dark
 }
 
 async function buildUI () {
@@ -159,12 +167,17 @@ function createWindow () {
     // Windows-only native overlay controls (macOS uses hiddenInset, Linux uses custom HTML buttons)
     ...(process.platform === 'win32' && {
       titleBarOverlay: {
-        color:       '#222223',
-        symbolColor: '#8b949e',
+        ...overlayColorsFor('system'),
         height:      30,
       },
     }),
-    backgroundColor: '#222223',
+    // macOS: native sidebar vibrancy. The window is transparent so the
+    // renderer's translucent sidebar (macOS theme) shows the blur through;
+    // every other theme paints an opaque body over it.
+    ...(process.platform === 'darwin'
+      // Traffic lights sit inside the floating glass sidebar (8px inset, 16px radius)
+      ? { vibrancy: 'sidebar', visualEffectState: 'followWindow', backgroundColor: '#00000000', trafficLightPosition: { x: 22, y: 20 } }
+      : { backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e1e' : '#ffffff' }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -235,10 +248,17 @@ function setupIPC () {
     setupMenu()
   })
 
+  // Keep the Windows title-bar overlay in step when the OS flips light/dark
+  nativeTheme.on('updated', () => {
+    if (process.platform === 'win32' && win && (currentTheme === 'system' || currentTheme === 'macos')) {
+      win.setTitleBarOverlay({ ...overlayColorsFor(currentTheme), height: 38 })
+    }
+  })
+
   ipcMain.on('theme:changed', (_e, id) => {
     currentTheme = id
     if (process.platform === 'win32' && win) {
-      const colors = OVERLAY_COLORS[id] || OVERLAY_COLORS.dark
+      const colors = overlayColorsFor(id)
       win.setTitleBarOverlay({ ...colors, height: 38 })
     }
     setupMenu()
@@ -451,12 +471,14 @@ function setupMenu () {
         {
           label: 'Theme',
           submenu: [
+            { label: 'System',   type: 'radio', checked: currentTheme === 'system',   click: () => setTheme('system') },
+            { label: 'Light',    type: 'radio', checked: currentTheme === 'light',    click: () => setTheme('light') },
             { label: 'Dark',     type: 'radio', checked: currentTheme === 'dark',     click: () => setTheme('dark') },
+            { type: 'separator' },
             { label: 'Midnight', type: 'radio', checked: currentTheme === 'midnight', click: () => setTheme('midnight') },
             { label: 'Ocean',    type: 'radio', checked: currentTheme === 'ocean',    click: () => setTheme('ocean') },
             { label: 'Crimson',  type: 'radio', checked: currentTheme === 'crimson',  click: () => setTheme('crimson') },
-            { label: 'Ember',  type: 'radio', checked: currentTheme === 'ember',  click: () => setTheme('ember') },
-            { label: 'Light',    type: 'radio', checked: currentTheme === 'light',    click: () => setTheme('light') },
+            { label: 'Ember',    type: 'radio', checked: currentTheme === 'ember',    click: () => setTheme('ember') },
           ],
         },
         {
@@ -555,7 +577,7 @@ function setTheme(id) {
   currentTheme = id
   win?.webContents.send('theme:set', id)
   if (process.platform === 'win32' && win) {
-    const colors = OVERLAY_COLORS[id] || OVERLAY_COLORS.dark
+    const colors = overlayColorsFor(id)
     win.setTitleBarOverlay({ ...colors, height: 38 })
   }
   setupMenu()

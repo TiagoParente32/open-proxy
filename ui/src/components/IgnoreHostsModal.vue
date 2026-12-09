@@ -1,5 +1,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
+import { CircleCheck, Ban, ListFilter, Plus, Minus, Upload, Download, Trash2, Globe } from '@lucide/vue'
+import DialogShell from './DialogShell.vue'
 import { proxyIgnoreHosts, proxyAllowHosts, proxyHostFilterMode, syncProxyIgnoreHosts, setProxyHostFilterMode, exportHostFilter, importHostFilter } from '../store.js'
 
 const props = defineProps({ show: Boolean })
@@ -87,6 +89,36 @@ const addPreset = (value) => {
 
 const clear = () => { draft.value = '' }
 
+// Row view of the draft (one pattern per non-empty line). Edits rewrite the
+// same newline-separated draft, so auto-save and normalisation are unchanged.
+const lines = computed(() => draft.value.split('\n').map(l => l.trim()).filter(Boolean))
+const setLines = (arr) => { draft.value = arr.join('\n') }
+const updateLine = (i, val) => {
+  const arr = [...lines.value]
+  const parts = val.split(/[\s,]+/).map(l => l.trim()).filter(Boolean)
+  arr.splice(i, 1, ...parts)
+  setLines(arr)
+}
+const removeLine = (i) => setLines(lines.value.filter((_, j) => j !== i))
+
+const newEntry = ref('')
+const addEntry = () => {
+  const parts = newEntry.value.split(/[\s,]+/).map(l => l.trim()).filter(Boolean)
+  if (!parts.length) return
+  const arr = [...lines.value]
+  for (const p of parts) if (!arr.includes(p)) arr.push(p)
+  setLines(arr)
+  newEntry.value = ''
+}
+const onPaste = (e) => {
+  // Pasting a multi-line list adds every line at once
+  const text = e.clipboardData?.getData('text') || ''
+  if (!/[\n,]/.test(text.trim())) return
+  e.preventDefault()
+  newEntry.value = text
+  addEntry()
+}
+
 const importFilter = async () => {
   await importHostFilter()
   draftIgnore.value = proxyIgnoreHosts.value.map(prettifyPattern).join('\n')
@@ -96,204 +128,118 @@ const importFilter = async () => {
 </script>
 
 <template>
-  <Teleport to="body">
-    <Transition name="modal-fade">
-      <div v-if="show" class="ih-overlay" @mousedown.self="emit('close')">
-        <div class="ih-modal">
+  <DialogShell :open="show" @close="emit('close')" title="Host Filter"
+               subtitle="Choose which hosts OpenProxy intercepts" :icon="ListFilter" width="560px">
 
-          <div class="ih-header">
-            <button class="ih-close" @click="emit('close')">
-              <svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M1 1l12 12M13 1L1 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            </button>
-          </div>
+    <section class="form-section">
+      <h3 class="form-section-title">Filter mode</h3>
+      <div class="ih-modes" role="radiogroup">
+        <button class="card selectable ih-mode" :class="{ active: draftMode === 'allow' }"
+                role="radio" :aria-checked="draftMode === 'allow'" @click="draftMode = 'allow'">
+          <span class="ih-mode-icon allow"><CircleCheck :size="18" :stroke-width="2" /></span>
+          <span class="ih-mode-text">
+            <span class="ih-mode-title">Allow</span>
+            <span class="ih-mode-sub"><strong>Only</strong> the listed hosts are intercepted</span>
+          </span>
+        </button>
+        <button class="card selectable ih-mode" :class="{ active: draftMode === 'ignore' }"
+                role="radio" :aria-checked="draftMode === 'ignore'" @click="draftMode = 'ignore'">
+          <span class="ih-mode-icon ignore"><Ban :size="18" :stroke-width="2" /></span>
+          <span class="ih-mode-text">
+            <span class="ih-mode-title">Ignore</span>
+            <span class="ih-mode-sub">Intercept everything <strong>except</strong> the listed hosts</span>
+          </span>
+        </button>
+      </div>
+      <p class="form-hint" v-if="draftMode === 'ignore'">
+        Use this to let specific apps through untouched (certificate pinning, proprietary protocols, etc.).
+      </p>
+      <p class="form-hint" v-else>
+        All other traffic passes through silently. Great for focusing on one app while everything else works normally.
+      </p>
+    </section>
 
-          <div class="ih-body">
-            <!-- Mode selection: explicit "pick one" radio cards, not a subtle tab switcher -->
-            <div class="ih-mode-select-label">Filter Mode — choose one</div>
-            <div class="ih-mode-select">
-              <button
-                class="ih-mode-card"
-                :class="{ active: draftMode === 'allow' }"
-                @click="draftMode = 'allow'"
-              >
-                <span class="ih-mode-radio"><span class="ih-mode-radio-dot" /></span>
-                <span class="ih-mode-icon">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-                </span>
-                <span class="ih-mode-text">
-                  <span class="ih-mode-title">Allow Mode</span>
-                  <span class="ih-mode-sub"><strong>Only</strong> the hosts listed below are intercepted</span>
-                </span>
-              </button>
-              <button
-                class="ih-mode-card"
-                :class="{ active: draftMode === 'ignore' }"
-                @click="draftMode = 'ignore'"
-              >
-                <span class="ih-mode-radio"><span class="ih-mode-radio-dot" /></span>
-                <span class="ih-mode-icon">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
-                </span>
-                <span class="ih-mode-text">
-                  <span class="ih-mode-title">Ignore Mode</span>
-                  <span class="ih-mode-sub">Intercept everything <strong>except</strong> the hosts listed below</span>
-                </span>
-              </button>
-            </div>
-
-            <p class="ih-desc" v-if="draftMode === 'ignore'">
-              Everything is intercepted <strong>except</strong> hosts matching these patterns. Use this to let specific apps through untouched (cert pinning, proprietary protocols, etc.).
-            </p>
-            <p class="ih-desc" v-else>
-              <strong>Only</strong> hosts matching these patterns are intercepted — all other traffic passes through silently. Great for focusing on one app while everything else works normally.
-            </p>
-
-            <div class="ih-presets-label">Quick add</div>
-            <div class="ih-presets">
-              <button v-for="p in PRESETS" :key="p.value" class="ih-preset-btn" @click="addPreset(p.value)">
-                + {{ p.label }}
-              </button>
-            </div>
-
-            <div class="ih-editor-label">Patterns</div>
-            <textarea
-              v-model="draft"
-              class="ih-textarea"
-              placeholder="api.example.com&#10;https://app.myservice.com&#10;(.+\.)?googleapis\.com"
-              spellcheck="false"
-            />
-            <p class="ih-hint">Enter hostnames, URLs, or use <code>*.example.com</code> to match all subdomains.</p>
-          </div>
-
-          <div class="ih-footer">
-            <button class="ih-btn-clear" @click="clear">Clear all</button>
-            <div style="flex:1"/>
-            <button class="ih-btn-secondary" @click="exportHostFilter">Export</button>
-            <button class="ih-btn-secondary" @click="importFilter">Import</button>
-            <button class="ih-btn-save" @click="emit('close')">Done</button>
-          </div>
-
+    <section class="form-section">
+      <h3 class="form-section-title">{{ draftMode === 'ignore' ? 'Ignored hosts' : 'Allowed hosts' }}</h3>
+      <div class="form-group">
+        <div v-for="(line, i) in lines" :key="draftMode + i + line" class="form-row ih-row">
+          <Globe :size="14" class="ih-row-icon" />
+          <input class="ih-row-input" :value="line" spellcheck="false"
+                 @change="updateLine(i, $event.target.value)" @keydown.enter="$event.target.blur()" />
+          <button class="btn sm icon btn-plain danger" title="Remove" @click="removeLine(i)">
+            <Minus :size="14" :stroke-width="2.2" />
+          </button>
+        </div>
+        <div v-if="!lines.length" class="form-row ih-empty">
+          No hosts yet — {{ draftMode === 'ignore' ? 'everything is intercepted.' : 'add one below.' }}
+        </div>
+        <div class="form-row ih-add">
+          <input v-model="newEntry" class="input mono" spellcheck="false"
+                 placeholder="api.example.com, *.example.com or a regex"
+                 @keydown.enter.prevent="addEntry" @paste="onPaste" />
+          <button class="btn sm btn-tinted" :disabled="!newEntry.trim()" @click="addEntry">
+            <Plus :size="13" :stroke-width="2.2" /> Add
+          </button>
         </div>
       </div>
-    </Transition>
-  </Teleport>
+      <p class="form-hint">Enter hostnames or URLs, or use <code class="ih-code">*.example.com</code> to match all subdomains.</p>
+    </section>
+
+    <section class="form-section">
+      <h3 class="form-section-title">Quick add</h3>
+      <div class="ih-presets">
+        <button v-for="p in PRESETS" :key="p.value" class="btn sm" :title="p.value" @click="addPreset(p.value)">
+          <Plus :size="12" :stroke-width="2.2" /> {{ p.label }}
+        </button>
+      </div>
+    </section>
+
+    <template #footer>
+      <button class="btn btn-plain danger" :disabled="!lines.length" @click="clear">
+        <Trash2 :size="13" /> Clear all
+      </button>
+      <div class="spacer" />
+      <button class="btn" @click="exportHostFilter"><Upload :size="13" /> Export</button>
+      <button class="btn" @click="importFilter"><Download :size="13" /> Import</button>
+      <button class="btn btn-primary" @click="emit('close')">Done</button>
+    </template>
+  </DialogShell>
 </template>
 
 <style scoped>
-.ih-overlay {
-  position: fixed; inset: 0; z-index: 9999;
-  background: var(--overlay, rgba(0,0,0,0.55));
-  display: flex; align-items: center; justify-content: center;
+.ih-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ih-mode {
+  display: flex; align-items: flex-start; gap: 10px;
+  border: none; font: inherit; text-align: left; color: var(--fg-primary);
+  padding: 12px;
 }
-.ih-modal {
-  background: var(--bg-card); border: 1px solid var(--border);
-  border-radius: 10px; box-shadow: var(--shadow-lg);
-  width: 520px; max-width: 95vw; display: flex; flex-direction: column;
-  max-height: 80vh;
-}
-.ih-header {
-  display: flex; align-items: center; justify-content: flex-end;
-  padding: 10px 14px 8px; border-bottom: 1px solid var(--border);
-}
-.ih-close {
-  background: none; border: none; color: var(--fg-muted);
-  cursor: pointer; padding: 4px; border-radius: 4px; display: flex;
-  transition: color 0.15s;
-}
-.ih-close:hover { color: var(--fg-primary); }
-
-.ih-body { padding: 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
-
-.ih-mode-select-label {
-  font-size: 10px; font-weight: 600; color: var(--fg-muted);
-  text-transform: uppercase; letter-spacing: 0.06em;
-}
-.ih-mode-select { display: flex; gap: 10px; }
-.ih-mode-card {
-  flex: 1; display: flex; align-items: flex-start; gap: 10px;
-  text-align: left; padding: 12px; border-radius: 10px;
-  background: var(--bg-deepest); border: 1.5px solid var(--border);
-  cursor: pointer; transition: all 0.15s;
-}
-.ih-mode-card:hover { border-color: var(--fg-placeholder); }
-.ih-mode-card.active {
-  background: var(--accent-muted); border-color: var(--accent);
-}
-.ih-mode-radio {
-  width: 16px; height: 16px; border-radius: 50%; flex-shrink: 0; margin-top: 1px;
-  border: 1.5px solid var(--fg-placeholder); background: var(--bg-card);
-  display: flex; align-items: center; justify-content: center;
-  transition: all 0.15s;
-}
-.ih-mode-radio-dot { width: 8px; height: 8px; border-radius: 50%; background: transparent; transition: background 0.15s; }
-.ih-mode-card.active .ih-mode-radio { border-color: var(--accent); background: var(--bg-card); }
-.ih-mode-card.active .ih-mode-radio-dot { background: var(--accent); }
 .ih-mode-icon {
-  display: flex; align-items: center; justify-content: center;
-  width: 26px; height: 26px; border-radius: 7px; flex-shrink: 0; margin-top: 1px;
-  color: var(--fg-muted); background: var(--bg-card); border: 1px solid var(--border);
-  transition: all 0.15s;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; flex-shrink: 0; border-radius: 9px;
+  background: var(--glass-pressed); color: var(--fg-muted);
+  transition: background 0.12s, color 0.12s;
 }
-.ih-mode-card.active .ih-mode-icon {
-  color: var(--accent); background: var(--accent-muted); border-color: var(--accent-border);
-}
+.ih-mode.active .ih-mode-icon.allow  { background: var(--success-muted); color: var(--success); }
+.ih-mode.active .ih-mode-icon.ignore { background: var(--error-muted);   color: var(--error); }
 .ih-mode-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ih-mode-title { font-size: 12.5px; font-weight: 700; color: var(--fg-primary); }
-.ih-mode-card.active .ih-mode-title { color: var(--accent); }
-.ih-mode-sub { font-size: 11px; color: var(--fg-muted); line-height: 1.4; }
-.ih-mode-sub strong { color: var(--fg-secondary); }
-.ih-desc { font-size: 12px; color: var(--fg-muted); line-height: 1.55; margin: 0; }
-.ih-desc strong { color: var(--fg-secondary); }
+.ih-mode-title { font-size: 13px; font-weight: 600; }
+.ih-mode-sub { font-size: 11.5px; color: var(--fg-muted); line-height: 1.4; }
+.ih-mode-sub strong { color: var(--fg-secondary); font-weight: 600; }
 
-.ih-presets-label, .ih-editor-label {
-  font-size: 10px; font-weight: 600; color: var(--fg-muted);
-  text-transform: uppercase; letter-spacing: 0.06em;
+.ih-row { gap: 8px; min-height: 36px; padding: 4px 6px 4px 12px; }
+.ih-row-icon { flex-shrink: 0; color: var(--fg-muted); }
+.ih-row-input {
+  flex: 1; min-width: 0; height: 26px; padding: 0 6px; margin-left: -6px;
+  border: none; border-radius: 6px; outline: none; background: transparent;
+  color: var(--fg-primary); font-family: var(--font-mono); font-size: 12px;
 }
+.ih-row-input:focus { background: var(--bg-input); box-shadow: var(--focus-ring); }
+.ih-empty { font-size: 12px; color: var(--fg-muted); }
+.ih-add { gap: 8px; padding: 8px 8px 8px 12px; }
+
 .ih-presets { display: flex; flex-wrap: wrap; gap: 6px; }
-.ih-preset-btn {
-  font-size: 11px; padding: 4px 10px; border-radius: 5px;
-  background: var(--bg-deepest); border: 1px solid var(--border);
-  color: var(--fg-secondary); cursor: pointer; transition: all 0.15s;
+.ih-code {
+  font-family: var(--font-mono); font-size: 11px;
+  padding: 1px 5px; border-radius: 4px; background: var(--glass-pressed); color: var(--fg-secondary);
 }
-.ih-preset-btn:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-muted); }
-
-.ih-textarea {
-  width: 100%; min-height: 140px; resize: vertical;
-  background: var(--bg-deepest); border: 1px solid var(--border);
-  color: var(--fg-secondary); border-radius: 6px; padding: 10px 12px;
-  font-family: 'Consolas', 'Monaco', monospace; font-size: 12px; line-height: 1.6;
-  outline: none; box-sizing: border-box; transition: border-color 0.15s;
-}
-.ih-textarea:focus { border-color: var(--accent); }
-.ih-hint { font-size: 11px; color: var(--fg-muted); margin: 0; }
-.ih-hint code {
-  background: var(--bg-deepest); border: 1px solid var(--border);
-  padding: 1px 5px; border-radius: 3px; font-size: 10px;
-}
-
-.ih-footer {
-  display: flex; align-items: center; gap: 8px;
-  padding: 12px 18px; border-top: 1px solid var(--border);
-}
-.ih-btn-clear {
-  font-size: 12px; background: none; border: none;
-  color: var(--fg-muted); cursor: pointer; padding: 6px 8px; border-radius: 5px;
-  transition: color 0.15s;
-}
-.ih-btn-clear:hover { color: var(--error); }
-.ih-btn-secondary {
-  font-size: 12px; font-weight: 600; background: var(--surface-hover-strong); border: none;
-  color: var(--fg-secondary); padding: 6px 16px; border-radius: 6px; cursor: pointer;
-  transition: background 0.15s;
-}
-.ih-btn-secondary:hover { background: var(--border); }
-.ih-btn-save {
-  font-size: 12px; background: var(--accent); border: none;
-  color: #fff; padding: 6px 22px; border-radius: 6px; cursor: pointer;
-  font-weight: 600; transition: background 0.15s;
-}
-.ih-btn-save:hover { background: var(--accent-hover); }
-
-.modal-fade-enter-active, .modal-fade-leave-active { transition: opacity 0.18s; }
-.modal-fade-enter-from, .modal-fade-leave-to { opacity: 0; }
 </style>

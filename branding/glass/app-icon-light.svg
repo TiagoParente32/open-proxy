@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6edf8"/></linearGradient>
+  <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.85"/><stop offset="0.5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.95"/><stop offset="0.45" stop-color="#fff" stop-opacity="0.15"/><stop offset="1" stop-color="#fff" stop-opacity="0.57"/></linearGradient>
+  <linearGradient id="glyph" gradientUnits="userSpaceOnUse" x1="0" y1="347" x2="0" y2="848"><stop offset="0" stop-color="#8cb6ff"/><stop offset="1" stop-color="#2f6ff0"/></linearGradient>
+  <linearGradient id="grim" x1="0.15" y1="0" x2="0.85" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.95"/><stop offset="0.4" stop-color="#fff" stop-opacity="0.1"/><stop offset="0.8" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity="0.55"/></linearGradient>
+  <radialGradient id="spec" cx="0.35" cy="0.25" r="0.5"><stop offset="0" stop-color="#fff" stop-opacity="0.75"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  <filter id="iconShadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity="0.22"/></filter>
+  <filter id="glyphShadow" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur stdDeviation="18"/></filter>
+  <mask id="stemMask" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><rect width="1024" height="1024" fill="#fff"/><circle cx="699.5" cy="511.5" r="164" fill="#000"/></mask>
+  <clipPath id="bodyClip"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+  <clipPath id="clip-stem"><path d="M536 581 A69 69 0 0 1 674 581 V779 A69 69 0 0 1 536 779 Z"/></clipPath><clipPath id="clip-cl"><circle cx="323.5" cy="511.5" r="164" /></clipPath><clipPath id="clip-cr"><circle cx="699.5" cy="511.5" r="164" /></clipPath>
+</defs>
+<!-- frosted squircle body -->
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#body)" filter="url(#iconShadow)"/>
+<g clip-path="url(#bodyClip)">
+  <rect x="100" y="100" width="824" height="824" fill="url(#sheen)"/>
+  <!-- glyph, scaled from the original full-bleed artwork into the icon grid -->
+  <g transform="translate(100 100) scale(0.8047)">
+    <g filter="url(#glyphShadow)" opacity="0.3" fill="#2f6ff0" transform="translate(0 34)">
+      <path d="M536 581 A69 69 0 0 1 674 581 V779 A69 69 0 0 1 536 779 Z"/><circle cx="323.5" cy="511.5" r="164" /><circle cx="699.5" cy="511.5" r="164" />
+    </g>
+    
+    <g mask="url(#stemMask)">
+      <g clip-path="url(#clip-stem)">
+        <rect x="0" y="0" width="1024" height="1024" fill="url(#glyph)" opacity="0.86"/>
+        
+      </g>
+      <g clip-path="url(#clip-stem)" fill="none" stroke="url(#grim)" stroke-width="12"><path d="M536 581 A69 69 0 0 1 674 581 V779 A69 69 0 0 1 536 779 Z"/></g>
+    </g>
+    <g>
+      <g clip-path="url(#clip-cl)">
+        <rect x="0" y="0" width="1024" height="1024" fill="url(#glyph)" opacity="0.86"/>
+        <circle cx="275.5" cy="441.5" r="120" fill="url(#spec)"/>
+      </g>
+      <g clip-path="url(#clip-cl)" fill="none" stroke="url(#grim)" stroke-width="12"><circle cx="323.5" cy="511.5" r="164" /></g>
+    </g>
+    <g>
+      <g clip-path="url(#clip-cr)">
+        <rect x="0" y="0" width="1024" height="1024" fill="url(#glyph)" opacity="0.86"/>
+        <circle cx="651.5" cy="441.5" r="120" fill="url(#spec)"/>
+      </g>
+      <g clip-path="url(#clip-cr)" fill="none" stroke="url(#grim)" stroke-width="12"><circle cx="699.5" cy="511.5" r="164" /></g>
+    </g>
+  </g>
+</g>
+<!-- glass rim: bright top edge + hairline outline -->
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#rim)" stroke-width="3"/>
+<rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="rgba(0,0,0,0.08)" stroke-width="1"/>
+</svg>

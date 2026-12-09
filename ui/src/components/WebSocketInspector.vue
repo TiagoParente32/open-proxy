@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch, nextTick } from 'vue'
 import { selectedRequest, wsMessages } from '../store.js'
+import { ArrowUp, ArrowDown, Copy, Check, Search, X, Cable, SearchX } from '@lucide/vue'
 
 const searchQuery = ref('')
 const scrollContainer = ref(null)
@@ -137,227 +138,187 @@ const getHighlightedPayload = (content) => {
 
 <template>
   <div class="ws-inspector">
-    <div class="ws-header">
-      <div class="header-title">
-        <strong>WebSocket Frames</strong>
-        <span class="badge">{{ filteredMessages.length }} / {{ baseMessages.length }}</span>
-      </div>
-      <input 
-        type="text" 
-        v-model="searchQuery" 
-        class="ws-search" 
-        placeholder="Search (use ! to exclude, e.g. !heartbeat)" 
-      />
+    <div class="ws-toolbar">
+      <span class="ws-title">Messages</span>
+      <span class="ws-count">{{ filteredMessages.length === baseMessages.length ? baseMessages.length : `${filteredMessages.length} of ${baseMessages.length}` }}</span>
+      <label class="ws-search">
+        <Search :size="13" :stroke-width="2" />
+        <input type="text" v-model="searchQuery" placeholder="Filter  (!term to exclude)" spellcheck="false" />
+        <button v-if="searchQuery" class="ws-search-clear" @click="searchQuery = ''" title="Clear filter">
+          <X :size="11" :stroke-width="2.5" />
+        </button>
+      </label>
     </div>
 
     <div class="ws-messages" ref="scrollContainer" @scroll="handleScroll">
-      <div v-if="filteredMessages.length === 0" class="empty-state">
-        <span v-if="baseMessages.length > 0">All messages filtered out.</span>
-        <span v-else>Waiting for WebSocket frames...</span>
+      <div v-if="filteredMessages.length === 0" class="ws-empty">
+        <template v-if="baseMessages.length > 0">
+          <SearchX :size="28" :stroke-width="1.5" class="ws-empty-icon" />
+          <span class="ws-empty-title">No Matching Messages</span>
+          <span class="ws-empty-sub">{{ baseMessages.length === 1 ? "The only message is" : `All ${baseMessages.length} messages are` }} hidden by the filter.</span>
+        </template>
+        <template v-else>
+          <Cable :size="28" :stroke-width="1.5" class="ws-empty-icon" />
+          <span class="ws-empty-title">Waiting for Messages</span>
+          <span class="ws-empty-sub">Frames sent and received on this WebSocket will appear here.</span>
+        </template>
       </div>
 
-      <div 
-        v-for="(msg, idx) in filteredMessages" 
-        :key="idx"
-        class="ws-frame"
-        :class="msg.is_client ? 'client-frame' : 'server-frame'"
-      >
-        <div class="frame-meta">
-          <span class="direction-icon">{{ msg.is_client ? '⬆️' : '⬇️' }}</span>
-          <span class="meta-text">{{ msg.is_client ? 'Client Message' : 'Server Message' }}</span>
-          <span class="meta-divider">•</span>
-          <span class="meta-text">{{ formatTime(msg.time) }}</span>
-          <span class="meta-divider">•</span>
-          <span class="meta-text size">{{ formatBytes(msg.size) }}</span>
-        </div>
-        <div class="frame-payload-wrapper">
-          <button class="copy-payload-btn" @click="copyPayload(msg.content, idx)">
-            {{ copiedIndex === idx ? 'Copied!' : 'Copy' }}
+      <div v-for="(msg, idx) in filteredMessages" :key="idx" class="ws-frame"
+           :class="msg.is_client ? 'client' : 'server'">
+        <div class="ws-frame-meta">
+          <span class="ws-dir" :title="msg.is_client ? 'Sent by the client' : 'Received from the server'">
+            <ArrowUp v-if="msg.is_client" :size="12" :stroke-width="2.5" />
+            <ArrowDown v-else :size="12" :stroke-width="2.5" />
+          </span>
+          <span class="ws-dir-label">{{ msg.is_client ? 'Client' : 'Server' }}</span>
+          <span class="ws-meta">{{ formatTime(msg.time) }}</span>
+          <span class="ws-meta">{{ formatBytes(msg.size) }}</span>
+          <button class="ws-copy" :class="{ copied: copiedIndex === idx }" @click="copyPayload(msg.content, idx)"
+                  :title="copiedIndex === idx ? 'Copied!' : 'Copy payload'">
+            <Check v-if="copiedIndex === idx" :size="13" :stroke-width="2.5" />
+            <Copy v-else :size="13" :stroke-width="1.9" />
           </button>
-          <div class="frame-payload" v-html="getHighlightedPayload(msg.content)"></div>
         </div>
+        <div class="ws-payload" v-html="getHighlightedPayload(msg.content)"></div>
       </div>
     </div>
 
-    <button 
-      v-if="isAutoScrollPaused" 
-      class="jump-bottom-btn" 
-      @click="scrollToBottom"
-    >
-      ↓ More messages below
+    <button v-if="isAutoScrollPaused" class="ws-jump glass" @click="scrollToBottom">
+      <ArrowDown :size="13" :stroke-width="2.25" />Newer messages
     </button>
   </div>
 </template>
 
 <style scoped>
-.ws-inspector { 
-  display: flex; 
-  flex-direction: column; 
-  height: 100%; 
-  overflow: hidden; 
-  background: var(--bg-main); 
-  font-size: 12px; 
-  position: relative; /* For the absolute jump button */
+.ws-inspector {
+  position: relative; /* anchors the jump button */
+  display: flex; flex-direction: column;
+  height: 100%; overflow: hidden;
+  background: var(--bg-main);
+  font-size: 12px;
 }
 
-.ws-header {
-  padding: 8px 12px; 
-  border-bottom: 1px solid var(--border); 
-  background: var(--bg-sidebar); 
-  display: flex; 
-  justify-content: space-between; 
-  align-items: center; 
-  color: var(--fg-secondary);
-  gap: 12px;
+/* Toolbar — matches the inspector's panel toolbars */
+.ws-toolbar {
+  display: flex; align-items: center; gap: 8px;
+  height: 38px; padding: 0 12px; flex-shrink: 0;
+  border-bottom: 1px solid var(--border-subtle);
 }
-.header-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.ws-title { font-size: 12px; font-weight: 600; color: var(--fg-secondary); }
+.ws-count {
+  display: inline-flex; align-items: center;
+  height: 18px; padding: 0 7px; border-radius: 9px;
+  font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+  background: var(--glass-hover); color: var(--fg-muted);
   white-space: nowrap;
 }
-.badge { background: var(--border); padding: 2px 8px; border-radius: 12px; font-size: 10px; font-weight: bold; }
-
 .ws-search {
-  flex: 1;
-  max-width: 300px;
-  background: var(--bg-deepest);
-  border: 1px solid var(--border);
+  display: flex; align-items: center; gap: 6px;
+  margin-left: auto; width: 260px; min-width: 120px; flex-shrink: 1;
+  height: 26px; padding: 0 8px 0 10px;
+  border-radius: 13px;
+  background: var(--glass-hover); color: var(--fg-muted);
+}
+.ws-search:focus-within { box-shadow: var(--focus-ring); }
+.ws-search input {
+  flex: 1; min-width: 0;
+  border: none; outline: none; background: none;
+  color: var(--fg-primary); font: inherit; font-size: 12px;
+}
+.ws-search input::placeholder { color: var(--fg-placeholder); }
+.ws-search input:focus-visible { outline: none; }
+.ws-search-clear {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; padding: 0;
+  border: none; border-radius: 50%;
+  background: var(--fg-placeholder); color: var(--bg-main);
+  cursor: default;
+}
+
+/* Message list */
+.ws-messages {
+  flex: 1; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 10px 12px 48px; /* bottom room for the jump button */
+}
+
+.ws-empty {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 4px; padding: 24px; text-align: center; color: var(--fg-muted); user-select: none;
+}
+.ws-empty-icon { opacity: 0.45; margin-bottom: 6px; }
+.ws-empty-title { font-size: 13.5px; font-weight: 600; color: var(--fg-secondary); }
+.ws-empty-sub { font-size: 12px; max-width: 300px; line-height: 1.5; }
+
+.ws-frame {
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--surface-hover);
+  box-shadow: inset 0 0 0 0.5px var(--border-subtle);
+  overflow: hidden;
+}
+.ws-frame-meta {
+  display: flex; align-items: center; gap: 8px;
+  height: 30px; padding: 0 6px 0 8px;
+  font-size: 11.5px; color: var(--fg-muted);
+  user-select: none;
+}
+.ws-dir {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; border-radius: 50%; flex-shrink: 0;
+}
+.client .ws-dir { background: var(--accent-muted); color: var(--accent); }
+.server .ws-dir { background: var(--success-muted); color: var(--success); }
+.ws-dir-label { font-weight: 600; color: var(--fg-secondary); }
+.ws-meta { font-family: var(--font-mono); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ws-meta + .ws-meta::before { content: '·'; margin-right: 8px; color: var(--fg-placeholder); font-family: inherit; }
+
+.ws-copy {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; margin-left: auto; padding: 0;
+  border: none; border-radius: 12px;
+  background: transparent; color: var(--fg-muted);
+  cursor: default; opacity: 0;
+  transition: opacity 0.12s, background 0.12s, color 0.12s;
+}
+.ws-frame:hover .ws-copy, .ws-copy.copied, .ws-copy:focus-visible { opacity: 1; }
+.ws-copy:hover { background: var(--glass-hover); color: var(--fg-primary); }
+.ws-copy.copied { color: var(--success); }
+
+.ws-payload {
+  margin: 0 6px 6px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--bg-deep);
+  box-shadow: inset 0 0 0 0.5px var(--border-subtle);
   color: var(--fg-secondary);
-  padding: 4px 10px;
-  border-radius: 4px;
-  font-size: 11px;
-  font-family: 'Consolas', monospace;
-  outline: none;
-  transition: border-color 0.2s;
-}
-.ws-search:focus { border-color: var(--accent); }
-
-.ws-messages { 
-  flex: 1; 
-  overflow-y: auto; 
-  padding: 12px; 
-  display: flex; 
-  flex-direction: column; 
-  gap: 8px; 
-  min-height: 0; 
-  padding-bottom: 40px; /* Space for the jump button */
-}
-
-.empty-state { color: var(--fg-muted); font-style: italic; text-align: center; margin-top: 20px; }
-
-.ws-frame { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--bg-card); flex-shrink: 0; }
-.frame-meta { padding: 4px 8px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 6px; font-size: 11px; }
-.meta-divider { color: var(--fg-placeholder); }
-.meta-text { color: var(--fg-muted); }
-.meta-text.size { color: var(--fg-muted); font-family: monospace; }
-.direction-icon { font-size: 10px; }
-
-.client-frame { border-left: 3px solid var(--accent); } 
-.client-frame .frame-meta { background: var(--accent-muted); }
-
-.server-frame { border-left: 3px solid var(--success); } 
-.server-frame .frame-meta { background: var(--success-muted); }
-
-.frame-payload { 
-  padding: 12px; 
-  color: var(--fg-secondary); 
-  font-family: 'Consolas', monospace; 
-  white-space: pre-wrap; 
-  word-break: break-all; 
-  user-select: text; 
-  -webkit-user-select: text;
-  font-size: 11px;
-  line-height: 1.4;
+  font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5;
+  white-space: pre-wrap; word-break: break-all;
   text-align: left;
-  margin: 0;
+  user-select: text; -webkit-user-select: text;
 }
-.jump-bottom-btn {
-  position: absolute;
-  bottom: 16px;
-  left: 50%;
+
+/* Jump-to-latest capsule */
+.ws-jump {
+  position: absolute; bottom: 14px; left: 50%; z-index: 10;
   transform: translateX(-50%);
-  background-color: rgba(59,130,246,0.9);
-  color: white;
-  border: 1px solid var(--accent-hover);
-  padding: 6px 16px;
-  border-radius: 20px;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: var(--shadow-lg);
-  backdrop-filter: blur(4px);
-  z-index: 10;
-  transition: all 0.2s ease;
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 28px; padding: 0 14px;
+  border-radius: 14px;
+  color: var(--accent);
+  font: inherit; font-size: 12px; font-weight: 600;
+  cursor: default;
+  transition: transform 0.15s var(--ease);
 }
-.jump-bottom-btn:hover {
-  background-color: var(--accent);
-  transform: translateX(-50%) translateY(-2px);
-}
+.ws-jump:hover { transform: translateX(-50%) translateY(-1px); }
+.ws-jump:active { transform: translateX(-50%) scale(0.97); }
 
-/* Container for the payload so we can absolutely position the copy button */
-.frame-payload-wrapper {
-  position: relative;
-  background: var(--bg-deepest);
-  border-top: 1px solid var(--border-subtle);
-}
-
-.frame-payload {
-  padding: 12px;
-  color: var(--fg-secondary);
-  font-family: 'Consolas', monospace;
-  white-space: pre-wrap;
-  word-break: break-all;
-  user-select: text;
-  -webkit-user-select: text;
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.copy-payload-btn {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  background: var(--bg-active);
-  color: var(--fg-muted);
-  border: 1px solid var(--border);
-  padding: 4px 10px;
-  border-radius: 4px;
-  font-size: 10px;
-  font-weight: bold;
-  cursor: pointer;
-  opacity: 0;
-  transition: all 0.2s ease;
-  z-index: 5;
-}
-
-.ws-frame:hover .copy-payload-btn {
-  opacity: 1;
-}
-
-.copy-payload-btn:hover {
-  background: var(--accent);
-  color: white;
-  border-color: var(--accent-hover);
-}
-
-:deep(.cm-key) {
-  color: var(--syntax-red);
-}
-:deep(.cm-string) {
-  color: var(--syntax-green);
-}
-:deep(.cm-number) {
-  color: var(--syntax-orange);
-}
-:deep(.cm-boolean) {
-  color: var(--syntax-cyan);
-}
-:deep(.cm-null) {
-  color: var(--syntax-purple);
-}
-:deep(.cm-prefix) {
-  color: var(--syntax-blue); /* Blue for the Socket.IO routing prefix */
-  font-weight: bold;
-}
+/* JSON syntax colours */
+:deep(.cm-key) { color: var(--syntax-red); }
+:deep(.cm-string) { color: var(--syntax-green); }
+:deep(.cm-number) { color: var(--syntax-orange); }
+:deep(.cm-boolean) { color: var(--syntax-cyan); }
+:deep(.cm-null) { color: var(--syntax-purple); }
+:deep(.cm-prefix) { color: var(--syntax-blue); font-weight: 700; } /* Socket.IO routing prefix */
 </style>

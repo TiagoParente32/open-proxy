@@ -19,6 +19,7 @@
 import { ref, computed, nextTick, watch, onBeforeUnmount } from 'vue'
 import { buildBlocks, groupHex } from '../composables/useRuleGroups'
 import GroupEditorPopover from './GroupEditorPopover.vue'
+import { ChevronRight, Pencil, FolderPlus, FolderInput, FolderMinus, Trash2 } from '@lucide/vue'
 
 const props = defineProps({
   ctl: { type: Object, required: true },              // useRuleGroups() controller
@@ -181,18 +182,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
              @dragover.prevent="hoverHeader($event, b)" @drop.prevent="finishDrop"
              @click="ctl.toggleCollapsed(b.group.id)"
              @contextmenu.prevent="openEditor(b.group, $event.currentTarget)">
-          <svg class="rg-chevron" :class="{ open: isOpen(b) }" width="10" height="10" viewBox="0 0 24 24"
-               fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="9 6 15 12 9 18"/>
-          </svg>
+          <ChevronRight class="rg-chevron" :class="{ open: isOpen(b) }" :size="12" :stroke-width="2.5" />
 
-          <label class="rg-check" :title="ctl.activeState(b.group.id) === 'all' ? 'Switch the whole group off' : 'Switch the whole group on'"
-                 @click.stop>
-            <input type="checkbox" :checked="ctl.activeState(b.group.id) === 'all'"
-                   :indeterminate="ctl.activeState(b.group.id) === 'some'"
-                   :disabled="!b.rules.length" @change="ctl.toggleActive(b.group.id)" />
-            <span class="rg-checkmark"></span>
-          </label>
+          <input type="checkbox" class="check rg-check"
+                 :title="ctl.activeState(b.group.id) === 'all' ? 'Switch the whole group off' : 'Switch the whole group on'"
+                 :checked="ctl.activeState(b.group.id) === 'all'"
+                 :indeterminate="ctl.activeState(b.group.id) === 'some'"
+                 :disabled="!b.rules.length" @click.stop @change="ctl.toggleActive(b.group.id)" />
 
           <span class="rg-name" :class="{ 'rg-name--untitled': !b.group.name }">
             {{ b.group.name || 'Untitled group' }}
@@ -201,9 +197,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 
           <button type="button" class="rg-edit" title="Rename, recolour or remove this group"
                   @click.stop="openEditor(b.group, $event.currentTarget.parentElement)">
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>
-            </svg>
+            <Pencil :size="12" :stroke-width="2" />
           </button>
         </div>
 
@@ -242,22 +236,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
   <Teleport to="body">
     <template v-if="menu">
       <div class="rg-menu-backdrop" @mousedown="closeMenu" @contextmenu.prevent="closeMenu"></div>
-      <div class="rg-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" role="menu">
-        <button type="button" class="rg-menu-item" role="menuitem" @click="newGroupWith(menu.rule)">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-            <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
-          </svg>
-          Add to new group
+      <div class="glass-menu glass-strong rg-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" role="menu">
+        <button type="button" class="gm-item rg-menu-item" role="menuitem" @click="newGroupWith(menu.rule)">
+          <FolderPlus :size="14" :stroke-width="1.75" />
+          Add to New Group
         </button>
 
-        <div v-if="otherGroups.length" class="rg-menu-item rg-menu-item--sub" role="menuitem" aria-haspopup="true"
+        <div v-if="otherGroups.length" class="gm-item rg-menu-item rg-menu-item--sub" :class="{ open: menu.sub }"
+             role="menuitem" aria-haspopup="true"
              @mouseenter="menu.sub = true" @mouseleave="menu.sub = false" @click="menu.sub = !menu.sub">
-          <span class="rg-menu-sub-label">{{ menuGroup ? 'Move to group' : 'Add to group' }}</span>
-          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="9 6 15 12 9 18"/>
-          </svg>
-          <div v-show="menu.sub" class="rg-submenu" :class="{ 'rg-submenu--left': menu.subLeft }" role="menu">
-            <button v-for="g in otherGroups" :key="g.id" type="button" class="rg-menu-item" role="menuitem"
+          <FolderInput :size="14" :stroke-width="1.75" />
+          <span class="rg-menu-sub-label">{{ menuGroup ? 'Move to Group' : 'Add to Group' }}</span>
+          <ChevronRight :size="12" :stroke-width="2.25" />
+          <div v-show="menu.sub" class="glass-strong rg-submenu" :class="{ 'rg-submenu--left': menu.subLeft }" role="menu">
+            <button v-for="g in otherGroups" :key="g.id" type="button" class="gm-item rg-menu-item" role="menuitem"
                     @click.stop="addToGroup(menu.rule, g)">
               <span class="rg-menu-dot" :style="{ background: groupHex(g.color) }"></span>
               <span class="rg-menu-text">{{ g.name || 'Untitled group' }}</span>
@@ -265,14 +257,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
           </div>
         </div>
 
-        <button v-if="menuGroup" type="button" class="rg-menu-item" role="menuitem" @click="removeFromGroup(menu.rule)">
-          <span class="rg-menu-dot" :style="{ background: groupHex(menuGroup.color) }"></span>
-          Remove from “{{ menuGroup.name || 'Untitled group' }}”
+        <button v-if="menuGroup" type="button" class="gm-item rg-menu-item" role="menuitem" @click="removeFromGroup(menu.rule)">
+          <FolderMinus :size="14" :stroke-width="1.75" />
+          <span class="rg-menu-text">Remove from “{{ menuGroup.name || 'Untitled group' }}”</span>
         </button>
 
-        <div class="rg-menu-sep"></div>
-        <button type="button" class="rg-menu-item rg-menu-item--danger" role="menuitem" @click="deleteRule(menu.rule)">
-          Delete rule
+        <div class="gm-sep"></div>
+        <button type="button" class="gm-item rg-menu-item rg-menu-item--danger" role="menuitem" @click="deleteRule(menu.rule)">
+          <Trash2 :size="14" :stroke-width="1.75" />
+          Delete Rule
         </button>
       </div>
     </template>
@@ -284,106 +277,95 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 
 /* ---- group header ------------------------------------------------------ */
 .rg-header {
-  display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 8px;
-  box-sizing: border-box; cursor: pointer; user-select: none;
-  background: color-mix(in srgb, var(--g) 14%, transparent);
-  border-bottom: 1px solid var(--border-subtle);
-  box-shadow: inset 3px 0 0 var(--g);
+  position: relative;
+  display: flex; align-items: center; gap: 7px; min-height: 30px; padding: 0 6px 0 6px;
+  margin-top: 4px; border-radius: 9px;
+  cursor: default; user-select: none;
+  background: color-mix(in srgb, var(--g) 16%, transparent);
   transition: background 0.12s;
 }
-.rg-header:hover { background: color-mix(in srgb, var(--g) 22%, transparent); }
-.rg-chevron { color: var(--fg-muted); flex-shrink: 0; transition: transform 0.15s; }
+.rg-header:first-child { margin-top: 0; }
+.rg-header:hover { background: color-mix(in srgb, var(--g) 24%, transparent); }
+.rg-chevron { color: var(--fg-muted); flex-shrink: 0; transition: transform 0.15s var(--ease); }
 .rg-chevron.open { transform: rotate(90deg); }
 .rg-name {
-  flex: 1; min-width: 0; font-size: 11px; font-weight: 700; color: var(--fg-secondary);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: 0.2px;
+  flex: 1; min-width: 0; font-size: 12px; font-weight: 600; color: var(--fg-primary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .rg-name--untitled { font-weight: 500; color: var(--fg-muted); font-style: italic; }
 .rg-count {
-  font-size: 9px; font-weight: 700; min-width: 16px; height: 16px; padding: 0 5px;
+  font-size: 10px; font-weight: 700; min-width: 18px; height: 16px; padding: 0 5px;
   border-radius: 8px; display: inline-flex; align-items: center; justify-content: center;
   background: var(--g); color: #fff; flex-shrink: 0;
 }
 .rg-edit {
-  display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
-  border-radius: 4px; border: none; background: transparent; color: var(--fg-muted);
-  cursor: pointer; opacity: 0; transition: opacity 0.12s, background 0.12s; flex-shrink: 0; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+  border-radius: 6px; border: none; background: transparent; color: var(--fg-muted);
+  cursor: default; opacity: 0; transition: opacity 0.12s, background 0.12s; flex-shrink: 0; padding: 0;
 }
 .rg-header:hover .rg-edit, .rg-edit:focus-visible { opacity: 1; }
-.rg-edit:hover { background: var(--surface-hover-strong); color: var(--fg-primary); }
+.rg-edit:hover { background: var(--glass-pressed); color: var(--fg-primary); }
 
-/* Group on/off switch, in the same style as the rows' own checkbox. */
-.rg-check { position: relative; width: 14px; height: 14px; flex-shrink: 0; cursor: pointer; display: block; }
-.rg-check input { position: absolute; opacity: 0; width: 0; height: 0; }
-.rg-checkmark {
-  position: absolute; inset: 0; border-radius: 3px; box-sizing: border-box;
-  background: var(--bg-deepest); border: 1px solid var(--fg-muted);
-  transition: border-color 0.2s, background-color 0.2s;
+/* Group on/off switch: the shared .check, tinted with the group's colour. */
+.rg-check:checked, .rg-check:indeterminate { background: var(--g); border-color: var(--g); }
+.rg-check:indeterminate::after {
+  content: ''; position: absolute; left: 3px; right: 3px; top: 50%; height: 2px;
+  background: #fff; border-radius: 1px; transform: translateY(-50%);
 }
-.rg-check:hover input:not(:disabled) ~ .rg-checkmark { border-color: var(--g); }
-.rg-check input:checked ~ .rg-checkmark,
-.rg-check input:indeterminate ~ .rg-checkmark { background: var(--g); border-color: var(--g); }
-.rg-checkmark::after { content: ''; position: absolute; display: none; }
-.rg-check input:checked ~ .rg-checkmark::after {
-  display: block; left: 50%; top: 45%; width: 3px; height: 7px;
-  border: solid #fff; border-width: 0 2px 2px 0; transform: translate(-50%, -50%) rotate(45deg);
-}
-.rg-check input:indeterminate ~ .rg-checkmark::after {
-  display: block; left: 3px; right: 3px; top: 50%; height: 2px; background: #fff; transform: translateY(-50%);
-}
-.rg-check input:disabled ~ .rg-checkmark { opacity: 0.4; }
+.rg-check:disabled { opacity: 0.4; }
 
 /* ---- rows --------------------------------------------------------------- */
-.rg-item { position: relative; }
-.rg-item--grouped {
-  padding-left: 10px; box-shadow: inset 3px 0 0 var(--g);
-  background: color-mix(in srgb, var(--g) 6%, transparent);
+.rg-item { position: relative; margin-top: 1px; }
+/* Grouped rows hang off a coloured rail, like tabs in a browser tab group. */
+.rg-item--grouped { padding-left: 10px; }
+.rg-item--grouped + .rg-item:not(.rg-item--grouped) { margin-top: 6px; }
+.rg-item--grouped::before {
+  content: ''; position: absolute; left: 4px; top: 2px; bottom: 2px; width: 3px;
+  border-radius: 2px; background: var(--g); opacity: 0.85;
 }
 
 /* ---- drag feedback ------------------------------------------------------ */
 .rg-dragging { opacity: 0.35; }
 .rg-is-dragging .rg-item > * { pointer-events: none; }   /* rows are targets, not their buttons */
-.rg-drop-before { box-shadow: inset 0 2px 0 var(--accent) !important; }
-.rg-drop-after  { box-shadow: inset 0 -2px 0 var(--accent) !important; }
-.rg-item--grouped.rg-drop-before { box-shadow: inset 3px 0 0 var(--g), inset 0 2px 0 var(--accent) !important; }
-.rg-item--grouped.rg-drop-after  { box-shadow: inset 3px 0 0 var(--g), inset 0 -2px 0 var(--accent) !important; }
-.rg-header.rg-drop-before { box-shadow: inset 3px 0 0 var(--g), inset 0 2px 0 var(--accent); }
-.rg-header.rg-drop-after  { box-shadow: inset 3px 0 0 var(--g), inset 0 -2px 0 var(--accent); }
-.rg-header.rg-drop-into   { outline: 2px dashed var(--g); outline-offset: -3px; background: color-mix(in srgb, var(--g) 28%, transparent); }
+.rg-drop-before::after, .rg-drop-after::after {
+  content: ''; position: absolute; left: 4px; right: 4px; height: 2px; z-index: 2;
+  border-radius: 1px; background: var(--accent); pointer-events: none;
+}
+.rg-drop-before::after { top: -1.5px; }
+.rg-drop-after::after  { bottom: -1.5px; }
+.rg-header.rg-drop-into {
+  outline: 2px dashed var(--g); outline-offset: -2px;
+  background: color-mix(in srgb, var(--g) 30%, transparent);
+}
 
 .rg-end {
   min-height: 6px; display: flex; align-items: center; justify-content: center;
-  font-size: 10px; color: var(--fg-muted); transition: min-height 0.12s;
+  font-size: 11px; color: var(--fg-muted); transition: min-height 0.12s;
 }
-.rg-is-dragging .rg-end { min-height: 34px; border: 1px dashed var(--border); margin: 6px 10px; border-radius: 6px; }
+.rg-is-dragging .rg-end { min-height: 34px; border: 1px dashed var(--border); margin: 6px 2px; border-radius: 9px; }
 .rg-end.rg-drop-end { border-color: var(--accent); color: var(--accent); background: var(--accent-muted); }
 
 /* ---- context menu ------------------------------------------------------- */
 .rg-menu-backdrop { position: fixed; inset: 0; z-index: 100000; }
-.rg-menu {
-  position: fixed; z-index: 100001; width: 220px; box-sizing: border-box; padding: 4px;
-  background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
-  box-shadow: var(--shadow-lg); display: flex; flex-direction: column;
-}
+/* .glass-menu sits at z-index 9999 for the main window; this one opens over a dialog. */
+.rg-menu { z-index: 100001; width: 220px; min-width: 0; display: flex; flex-direction: column; }
 .rg-menu-item {
-  position: relative; display: flex; align-items: center; gap: 8px; width: 100%;
-  text-align: left; background: transparent; border: none; color: var(--fg-secondary);
-  font-size: 12px; font-family: inherit; padding: 7px 10px; border-radius: 5px; cursor: pointer;
-  box-sizing: border-box; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  position: relative; width: 100%; text-align: left;
+  background: transparent; border: none; font: inherit; font-size: 13px;
+  overflow: hidden; text-overflow: ellipsis;
 }
-.rg-menu-item:hover, .rg-menu-item--sub:hover { background: var(--surface-hover-strong); color: var(--fg-primary); }
-.rg-menu-item--danger { color: var(--error); }
-.rg-menu-item--danger:hover { background: var(--error-muted); color: var(--error); }
+.rg-menu-item svg { flex-shrink: 0; color: var(--fg-secondary); }
+.rg-menu-item--danger, .rg-menu-item--danger svg { color: var(--error); }
+.glass-menu .rg-menu-item--danger:hover { background: var(--error); color: #fff; }
 /* The flyout is positioned off this row, so the row must not clip it. */
 .rg-menu-item--sub { user-select: none; overflow: visible; }
+.rg-menu-item--sub.open:not(:hover) { background: var(--glass-hover); }
 .rg-menu-sub-label { flex: 1; }
-.rg-menu-sep { height: 1px; background: var(--border-subtle); margin: 4px 6px; }
-.rg-menu-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+.rg-menu-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.15); }
 .rg-menu-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rg-submenu {
-  position: absolute; left: calc(100% - 4px); top: -5px; width: 200px; padding: 4px; z-index: 1;
-  background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
-  box-shadow: var(--shadow-lg); display: flex; flex-direction: column; max-height: 260px; overflow-y: auto;
+  position: absolute; left: calc(100% + 2px); top: -6px; width: 200px; padding: 6px; z-index: 1;
+  border-radius: 12px; display: flex; flex-direction: column; max-height: 260px; overflow-y: auto;
 }
-.rg-submenu--left { left: auto; right: calc(100% - 4px); }
+.rg-submenu--left { left: auto; right: calc(100% + 2px); }
 </style>

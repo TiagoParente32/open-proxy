@@ -5,6 +5,8 @@ import { useRuleSidebar } from '../composables/useRuleSidebar'
 import { useRuleGroups } from '../composables/useRuleGroups'
 import RuleGroupList from './RuleGroupList.vue'
 import RuleGroupPicker from './RuleGroupPicker.vue'
+import DialogShell from './DialogShell.vue'
+import { Route, Plus, Search, X, Trash2, Upload, Download, ArrowDown, Bot, Copy, RotateCcw, CircleStop } from '@lucide/vue'
 import { 
   showMapRemoteModal, 
   mapRemoteRules, 
@@ -24,7 +26,8 @@ import {
   adoptAgentScenario
 } from '../store.js'
 
-const modalRef = ref(null)
+const shellRef = ref(null)
+const modalRef = computed(() => shellRef.value?.el)
 const { modalStyle, startResize } = useEdgeResize(modalRef, { minW: 600, minH: 420 })
 
 // --- sidebar search & width ---
@@ -122,354 +125,267 @@ const onGroupDeleted = (ids) => {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="showMapRemoteModal" class="modal-overlay" @mousedown.self="saveAndApplyRules">
-      
-      <div class="pm-split-modal" ref="modalRef" :style="modalStyle">
-        <span class="resize-edge resize-n"  @mousedown.prevent.stop="startResize('n',  $event)"></span>
-        <span class="resize-edge resize-ne" @mousedown.prevent.stop="startResize('ne', $event)"></span>
-        <span class="resize-edge resize-e"  @mousedown.prevent.stop="startResize('e',  $event)"></span>
-        <span class="resize-edge resize-se" @mousedown.prevent.stop="startResize('se', $event)"></span>
-        <span class="resize-edge resize-s"  @mousedown.prevent.stop="startResize('s',  $event)"></span>
-        <span class="resize-edge resize-sw" @mousedown.prevent.stop="startResize('sw', $event)"></span>
-        <span class="resize-edge resize-w"  @mousedown.prevent.stop="startResize('w',  $event)"></span>
-        <span class="resize-edge resize-nw" @mousedown.prevent.stop="startResize('nw', $event)"></span>
-        
-        <div class="pm-sidebar" :style="{ width: sidebarWidth + 'px' }">
-          <span class="pm-sidebar-resizer" title="Drag to resize"
-                @mousedown.prevent.stop="startSidebarResize"></span>
+  <DialogShell ref="shellRef" :open="showMapRemoteModal" @close="saveAndApplyRules"
+               title="Map Remote" subtitle="Send matching requests to a different server"
+               :icon="Route" width="1000px" height="650px" :dialog-style="modalStyle" flush>
+    <template #chrome>
+      <span v-for="d in ['n','ne','e','se','s','sw','w','nw']" :key="d" :class="['resize-edge', `resize-${d}`]"
+            @mousedown.prevent.stop="startResize(d, $event)" />
+    </template>
 
-          <div class="pm-sidebar-header">
-            <strong style="color: var(--fg-secondary); font-size: 13px;">Map Remote Rules</strong>
-            <button class="pm-add-btn" @click="addNewRule">+ Add</button>
-          </div>
+    <template #header-actions>
+      <label class="mr-enable" :title="enableMapRemote ? 'Map Remote is on' : 'Map Remote is off'">
+        <span>Enabled</span>
+        <span class="switch sm" :class="{ on: enableMapRemote }" @click="enableMapRemote = !enableMapRemote" />
+      </label>
+    </template>
 
-          <div class="pm-search">
-            <input v-model="ruleSearch" type="text" class="pm-search-input"
-                   placeholder="Search rules..." @keydown.esc.stop="ruleSearch = ''" />
-            <button v-if="ruleSearch" class="pm-search-clear" title="Clear search"
-                    @click="ruleSearch = ''">&times;</button>
+    <div class="dlg-split">
+      <!-- Rule list -->
+      <aside class="dlg-list" :style="{ width: sidebarWidth + 'px' }">
+        <div class="dlg-list-head">
+          <span class="grow">Rules</span>
+          <button class="btn sm icon btn-plain" @click="addNewRule" title="Add rule"><Plus :size="15" :stroke-width="2" /></button>
+        </div>
+
+        <div class="mr-search">
+          <div class="search-field">
+            <Search :size="13" :stroke-width="2" />
+            <input v-model="ruleSearch" type="text" placeholder="Search"
+                   @keydown.esc.stop="ruleSearch = ''" />
+            <button v-if="ruleSearch" class="mr-search-clear" title="Clear search" @click="ruleSearch = ''">
+              <X :size="11" :stroke-width="2.5" />
+            </button>
           </div>
-          
-          <div class="pm-rule-list">
-            <!-- Agent-owned rewrites. Same row and same editor as the user's;
-                 see MapLocalModal for the reasoning. -->
-            <template v-if="agentRewrites.length">
-              <div class="pm-agent-header">
-                <span class="pm-agent-tag">MCP</span>
-                <span class="pm-agent-owner" :title="`Installed by ${agentLabel}`">{{ agentLabel }}</span>
-                <button v-if="anyOverridden" class="pm-agent-ghost"
-                        title="Discard all your edits to these rules and use the agent's versions"
-                        @click="clearAgentRuleOverride(null, 'remote')">Revert all</button>
-                <button class="pm-agent-ghost" title="Copy these rules into your own list, switched off"
-                        @click="adoptAgentScenario(agentScenario, { active: false })">Copy all</button>
-                <button class="pm-agent-stop" title="Remove the agent's rules and restore your own"
-                        @click="stopAgentScenario">Stop</button>
+        </div>
+
+        <div class="dlg-list-scroll">
+          <!-- Agent-owned rewrites. Same row and same editor as the user's;
+               see MapLocalModal for the reasoning. -->
+          <template v-if="agentRewrites.length">
+            <div class="mr-agent-head">
+              <Bot :size="13" :stroke-width="2" class="mr-agent-icon" />
+              <span class="mr-agent-owner" :title="`Installed by ${agentLabel}`">{{ agentLabel }}</span>
+              <button v-if="anyOverridden" class="btn sm icon btn-plain"
+                      title="Discard all your edits to these rules and use the agent's versions"
+                      @click="clearAgentRuleOverride(null, 'remote')"><RotateCcw :size="13" /></button>
+              <button class="btn sm icon btn-plain" title="Copy these rules into your own list, switched off"
+                      @click="adoptAgentScenario(agentScenario, { active: false })"><Copy :size="13" /></button>
+              <button class="btn sm btn-plain danger mr-agent-stop" title="Remove the agent's rules and restore your own"
+                      @click="stopAgentScenario"><CircleStop :size="12" />Stop</button>
+            </div>
+
+            <div v-for="r in filteredAgentRewrites" :key="r.key"
+                 class="dlg-row mr-agent-row"
+                 :class="{ active: selectedAgentKey === r.key, disabled: r.active === false }"
+                 @click="selectAgentRewrite(r.key)">
+              <input type="checkbox" class="check" :checked="r.active !== false" @click.stop
+                     :title="r.active !== false ? 'Switch this rewrite off' : 'Switch this rewrite back on'"
+                     @change="e => agentRuleProxy(r.key, 'remote').active = e.target.checked" />
+              <div class="dlg-row-text">
+                <span class="dlg-row-title mono" :title="r.pattern">
+                  {{ r.pattern }}
+                  <span v-if="r.overridden?.length" class="badge accent mr-owned" title="You've taken over this rule">Edited</span>
+                </span>
+                <span class="dlg-row-sub" :title="r.target">→ {{ r.target }}</span>
               </div>
+              <span class="mr-agent-dot" aria-hidden="true" :title="`Owned by ${agentLabel}`" />
+            </div>
 
-              <div v-for="r in filteredAgentRewrites" :key="r.key"
-                   class="pm-rule-item pm-rule-item--agent"
-                   :class="{ active: selectedAgentKey === r.key }"
-                   @click="selectAgentRewrite(r.key)">
+            <div class="mr-agent-divider" />
+          </template>
 
-                <label class="pm-checkbox-container" @click.stop>
-                  <input type="checkbox" :checked="r.active !== false"
-                         :title="r.active !== false ? 'Switch this rewrite off' : 'Switch this rewrite back on'"
-                         @change="e => agentRuleProxy(r.key, 'remote').active = e.target.checked" />
-                  <span class="pm-checkmark"></span>
-                </label>
-
-                <div class="pm-rule-text-stack">
-                  <span class="pm-rule-pattern" :title="r.pattern">
-                    {{ r.pattern }}
-                    <span v-if="r.overridden?.length" class="pm-owned" title="You've taken over this rule">edited</span>
-                  </span>
-                  <span class="pm-rule-target" :title="r.target">&rarr; {{ r.target }}</span>
+          <RuleGroupList :ctl="groupsCtl" :selected-id="selectedMapRemoteId"
+                         :filter="matchesSearch" :searching="!!ruleSearch.trim()"
+                         @deleted="onGroupDeleted" @delete-rule="deleteRule" @select="selectedMapRemoteId = $event">
+            <template #row="{ rule }">
+              <div class="dlg-row"
+                   :class="{ active: selectedMapRemoteId === rule.id, disabled: !rule.active }"
+                   @click="selectedMapRemoteId = rule.id">
+                <input type="checkbox" class="check" v-model="rule.active" @click.stop />
+                <div class="dlg-row-text">
+                  <span class="dlg-row-title mono" :title="rule.pattern">{{ rule.pattern || 'New rule' }}</span>
+                  <span class="dlg-row-sub" :title="rule.target">→ {{ rule.target }}</span>
                 </div>
-
-                <span class="pm-agent-dot" aria-hidden="true" :title="`Owned by ${agentLabel}`"></span>
+                <div class="dlg-row-actions">
+                  <button class="btn sm icon btn-plain danger" @click.stop="deleteRule(rule.id)" title="Delete rule"><Trash2 :size="13" /></button>
+                </div>
               </div>
-
-              <div class="pm-agent-divider"></div>
             </template>
+          </RuleGroupList>
 
-            <RuleGroupList :ctl="groupsCtl" :selected-id="selectedMapRemoteId"
-                           :filter="matchesSearch" :searching="!!ruleSearch.trim()"
-                           @deleted="onGroupDeleted" @delete-rule="deleteRule" @select="selectedMapRemoteId = $event">
-              <template #row="{ rule }">
-                <div class="pm-rule-item"
-                     :class="{ active: selectedMapRemoteId === rule.id }"
-                     @click="selectedMapRemoteId = rule.id">
-
-                  <label class="pm-checkbox-container" @click.stop>
-                    <input type="checkbox" v-model="rule.active" />
-                    <span class="pm-checkmark"></span>
-                  </label>
-
-                  <div class="pm-rule-text-stack">
-                    <span class="pm-rule-pattern" :title="rule.pattern">{{ rule.pattern || 'New Rule' }}</span>
-                    <span class="pm-rule-target" :title="rule.target">→ {{ rule.target }}</span>
-                  </div>
-
-                  <button class="pm-rule-del" @click.stop="deleteRule(rule.id)" title="Delete Rule">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <polyline points="3 6 5 6 21 6"></polyline>
-                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                      <line x1="10" y1="11" x2="10" y2="17"></line>
-                      <line x1="14" y1="11" x2="14" y2="17"></line>
-                    </svg>
-                  </button>
-                </div>
-              </template>
-            </RuleGroupList>
-            
-            <div v-if="ruleSearch && (mapRemoteRules.length || agentRewrites.length) && !filteredRules.length && !filteredAgentRewrites.length"
-                 class="pm-empty-sidebar">
-              No rules match "{{ ruleSearch }}".
-            </div>
-
-            <div v-if="mapRemoteRules.length === 0 && !mapRemoteGroups.length" class="pm-empty-sidebar">
-              <template v-if="agentRewrites.length">
-                No rules of your own — the rules above belong to {{ agentLabel }}.
-              </template>
-              <template v-else>
-                No rules yet. Click + Add to start routing traffic,
-                or <a class="pm-agent-link" @click="showMcpSetupModal = true">let an AI agent drive them</a>.
-              </template>
-            </div>
+          <div v-if="ruleSearch && (mapRemoteRules.length || agentRewrites.length) && !filteredRules.length && !filteredAgentRewrites.length"
+               class="dlg-empty">
+            <span class="dlg-empty-sub">No rules match “{{ ruleSearch }}”.</span>
           </div>
 
-          <div class="pm-sidebar-footer">
-            <div class="toggle" @click="enableMapRemote = !enableMapRemote" :class="{ active: enableMapRemote }">
-              <span class="toggle-label">Enable Map Remote</span>
-              <div class="switch"></div>
-            </div>
-            
-            <div class="pm-divider-horizontal"></div>
-            
-            <div style="display: flex; gap: 8px;">
-              <button class="ghost-btn" style="flex: 1; justify-content: center;" @click="exportRules(mapRemoteRules, 'OpenProxy_MapRemote', mapRemoteGroups)">Export</button>
-              <label class="ghost-btn" style="flex: 1; justify-content: center; cursor: pointer; margin: 0;">
-                Import
-                <input type="file" accept=".json" style="display: none;" @change="(e) => importRules(e, mapRemoteRules, mapRemoteGroups)" />
-              </label>
-            </div>
+          <div v-if="mapRemoteRules.length === 0 && !mapRemoteGroups.length" class="dlg-empty">
+            <template v-if="agentRewrites.length">
+              <span class="dlg-empty-sub">No rules of your own. The rules above belong to {{ agentLabel }}.</span>
+            </template>
+            <template v-else>
+              <span class="dlg-empty-sub">
+                No rules yet. Add one to start routing traffic,
+                or <a class="link" @click="showMcpSetupModal = true">let an AI agent drive them</a>.
+              </span>
+              <button class="btn sm btn-tinted" @click="addNewRule"><Plus :size="13" :stroke-width="2.25" />Add Rule</button>
+            </template>
           </div>
         </div>
 
-        <div class="pm-main-area">
-          
-          <div v-if="activeRule" style="display: flex; flex-direction: column; height: 100%;">
-            
-            <div class="pm-header">
-              <strong class="pm-title">
-                <span v-if="isAgentRule" class="pm-agent-tag">MCP</span>
-                Traffic Routing Editor
-              </strong>
-              <button class="pm-close-btn" @click="saveAndApplyRules">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-                  <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-                </svg>
-              </button>
-            </div>
-
-            <!-- Ownership is a property of the rule, not a different editor. -->
-            <div v-if="isAgentRule" class="pm-agent-notice">
-              Installed by <strong>{{ agentLabel }}</strong>. Anything you change here is yours
-              from now on — it's re-applied on top of the agent's rule every time it reinstalls
-              this scenario, so its next run won't quietly undo your edit.
-            </div>
-
-            <div class="pm-editor-area" style="padding: 24px; gap: 24px; overflow-y: auto;">
-
-              <div v-if="!isAgentRule" class="pm-group-row">
-                <span class="pm-routing-label">GROUP</span>
-                <RuleGroupPicker :rule="activeRule" :ctl="groupsCtl" />
-              </div>
-
-              <div class="pm-routing-box">
-                <div class="pm-routing-header">
-                  Map From (Original Request)
-                  <span v-if="isOverridden('pattern')" class="pm-owned">yours</span>
-                </div>
-                <div class="pm-routing-body">
-                  <span class="pm-routing-label">MATCH URL OR REGEX</span>
-                  <input type="text" v-model="activeRule.pattern" class="pm-routing-input" placeholder="e.g., api\.production\.com/v1" />
-                  <div class="pm-routing-helper">Any outgoing request matching this pattern will be intercepted.</div>
-                </div>
-              </div>
-
-              <div class="pm-routing-arrow">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <line x1="12" y1="5" x2="12" y2="19"></line>
-                  <polyline points="19 12 12 19 5 12"></polyline>
-                </svg>
-              </div>
-
-              <div class="pm-routing-box target">
-                <div class="pm-routing-header target-header">
-                  Map To (New Destination)
-                  <span v-if="isOverridden('target')" class="pm-owned">yours</span>
-                </div>
-                <div class="pm-routing-body">
-                  <span class="pm-routing-label">FORWARD TO</span>
-                  <input type="text" v-model="activeRule.target" class="pm-routing-input target-input" placeholder="e.g., localhost:8080/v2" />
-                  <div class="pm-routing-helper">The intercepted request will be secretly rewritten to this address before sending.</div>
-                </div>
-              </div>
-
-            </div>
-
-            <!--
-              An agent's rule is already live, so there's nothing to save — the
-              footer offers the two things that are actually useful instead.
-            -->
-            <div v-if="isAgentRule" class="pm-footer">
-              <button v-if="selectedAgentRewrite.overridden?.length"
-                      class="pm-btn-cancel"
-                      title="Discard your edits and use the agent's version again"
-                      @click="clearAgentRuleOverride(selectedAgentRewrite.key, 'remote')">
-                Revert to agent's version
-              </button>
-              <button class="pm-btn-cancel" @click="copyAgentRuleToMine">Copy to my rules</button>
-              <button class="pm-btn-execute" @click="showMapRemoteModal = false">Done</button>
-            </div>
-            <div v-else class="pm-footer">
-              <button class="pm-btn-cancel" @click="showMapRemoteModal = false">Cancel</button>
-              <button class="pm-btn-execute" @click="saveAndApplyRules">Save & Apply</button>
-            </div>
-
-          </div>
-          
-          <div v-else class="pm-main-empty">
-            Select or create a rule to configure routing.
-          </div>
-
+        <div class="dlg-list-foot">
+          <button class="btn sm btn-plain" @click="exportRules(mapRemoteRules, 'OpenProxy_MapRemote', mapRemoteGroups)"><Upload :size="13" />Export</button>
+          <label class="btn sm btn-plain">
+            <Download :size="13" />Import
+            <input type="file" accept=".json" hidden @change="(e) => importRules(e, mapRemoteRules, mapRemoteGroups)" />
+          </label>
         </div>
+      </aside>
 
-      </div>
+      <span class="mr-resizer" title="Drag to resize" @mousedown.prevent.stop="startSidebarResize" />
+
+      <!-- Rule editor -->
+      <section class="dlg-detail">
+        <template v-if="activeRule">
+          <!-- Ownership is a property of the rule, not a different editor. -->
+          <div v-if="isAgentRule" class="notice warning mr-notice">
+            <Bot :size="15" :stroke-width="2" />
+            <span>
+              Installed by <strong>{{ agentLabel }}</strong>. Your edits here are kept and re-applied
+              each time the agent reinstalls this scenario, so its next run won't undo them.
+            </span>
+          </div>
+
+          <div v-if="!isAgentRule" class="form-section">
+            <div class="form-group">
+              <div class="form-row">
+                <span class="form-label">Group</span>
+                <div class="form-control">
+                  <RuleGroupPicker :rule="activeRule" :ctl="groupsCtl" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-section">
+            <h3 class="form-section-title">
+              Map from
+              <span v-if="isOverridden('pattern')" class="badge accent mr-owned">Yours</span>
+            </h3>
+            <div class="form-group">
+              <div class="form-row">
+                <span class="form-label">URL or regex</span>
+                <div class="form-control">
+                  <input type="text" v-model="activeRule.pattern" class="input mono" placeholder="e.g. api\.production\.com/v1" />
+                </div>
+              </div>
+            </div>
+            <p class="form-hint">Requests whose URL matches this pattern are rerouted.</p>
+          </div>
+
+          <div class="mr-arrow"><ArrowDown :size="16" :stroke-width="2" /></div>
+
+          <div class="form-section mr-to">
+            <h3 class="form-section-title">
+              Map to
+              <span v-if="isOverridden('target')" class="badge accent mr-owned">Yours</span>
+            </h3>
+            <div class="form-group">
+              <div class="form-row">
+                <span class="form-label">Destination</span>
+                <div class="form-control">
+                  <input type="text" v-model="activeRule.target" class="input mono" placeholder="e.g. localhost:8080/v2" />
+                </div>
+              </div>
+            </div>
+            <p class="form-hint">The request is sent here instead. The client still sees the original URL.</p>
+          </div>
+        </template>
+
+        <div v-else class="dlg-empty">
+          <Route :size="30" :stroke-width="1.5" />
+          <span class="dlg-empty-title">No Rule Selected</span>
+          <span class="dlg-empty-sub">Select a rule on the left, or add one to start routing traffic.</span>
+        </div>
+      </section>
     </div>
-  </Teleport>
+
+    <template #footer>
+      <!--
+        An agent's rule is already live, so there's nothing to save — the
+        footer offers the two things that are actually useful instead.
+      -->
+      <template v-if="isAgentRule">
+        <span class="dlg-footer-note">Changes to {{ agentLabel }}'s rules apply right away</span>
+        <span class="spacer" />
+        <button v-if="selectedAgentRewrite.overridden?.length" class="btn"
+                title="Discard your edits and use the agent's version again"
+                @click="clearAgentRuleOverride(selectedAgentRewrite.key, 'remote')">
+          <RotateCcw :size="13" />Revert to Agent's Version
+        </button>
+        <button class="btn" @click="copyAgentRuleToMine"><Copy :size="13" />Copy to My Rules</button>
+        <button class="btn btn-primary" @click="showMapRemoteModal = false">Done</button>
+      </template>
+      <template v-else>
+        <span class="dlg-footer-note">{{ mapRemoteRules.filter(r => r.active).length }} of {{ mapRemoteRules.length }} rules active</span>
+        <span class="spacer" />
+        <button class="btn btn-primary" @click="saveAndApplyRules">Save &amp; Apply</button>
+      </template>
+    </template>
+  </DialogShell>
 </template>
 
 <style scoped>
-.modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: var(--overlay); z-index: 99999; display: flex; justify-content: center; align-items: center; }
-.pm-split-modal { background: var(--bg-main); border-radius: 10px; border: 1px solid var(--border); width: 1000px; height: 650px; min-width: 600px; min-height: 420px; max-width: calc(100vw - 20px); max-height: calc(100vh - 40px); display: flex; flex-direction: row; box-shadow: var(--shadow-lg); overflow: hidden; position: relative; }
-.resize-edge { position: absolute; z-index: 10; }
-.resize-n, .resize-s { left: 8px; right: 8px; height: 6px; cursor: ns-resize; }
-.resize-e, .resize-w { top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
-.resize-n { top: 0; } .resize-s { bottom: 0; } .resize-e { right: 0; } .resize-w { left: 0; }
-.resize-ne, .resize-nw, .resize-se, .resize-sw { width: 12px; height: 12px; }
-.resize-ne { top: 0; right: 0; cursor: nesw-resize; } .resize-nw { top: 0; left: 0; cursor: nwse-resize; }
-.resize-se { bottom: 0; right: 0; cursor: nwse-resize; } .resize-sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.mr-enable { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-secondary); margin-right: 6px; }
 
-.pm-sidebar { width: 280px; background: var(--bg-sidebar); border-right: 1px solid var(--border); display: flex; flex-direction: column; flex-shrink: 0; position: relative; }
-.pm-sidebar-resizer { position: absolute; top: 0; bottom: 0; right: -3px; width: 6px; cursor: col-resize; z-index: 11; transition: background 0.15s; }
-.pm-sidebar-resizer:hover { background: var(--accent-muted); }
-.pm-search { position: relative; padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); }
-.pm-search-input { width: 100%; box-sizing: border-box; background: var(--bg-deepest); border: 1px solid var(--border); color: var(--fg-secondary); padding: 5px 24px 5px 8px; border-radius: 5px; font-size: 12px; outline: none; }
-.pm-search-input:focus { border-color: var(--accent); }
-.pm-search-clear { position: absolute; right: 16px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--fg-muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
-.pm-search-clear:hover { color: var(--fg-secondary); }
-.pm-sidebar-header { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; background: var(--bg-sidebar); }
-.pm-add-btn { background: var(--accent-muted); color: var(--accent); border: 1px solid var(--accent-border); padding: 4px 10px; border-radius: 5px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
-.pm-add-btn:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
-.pm-group-row { display: flex; align-items: center; gap: 12px; margin-bottom: -8px; }
+.mr-search { padding: 0 8px 6px; }
+.mr-search-clear {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; padding: 0; flex-shrink: 0;
+  border: none; border-radius: 50%;
+  background: var(--fg-placeholder); color: var(--bg-input);
+  cursor: default;
+}
+.mr-search-clear:hover { background: var(--fg-muted); }
 
-.pm-rule-list { flex: 1; overflow-y: auto; }
-.pm-rule-item { height: 44px; padding: 0 14px; border-bottom: 1px solid var(--border-subtle); display: flex; align-items: center; gap: 10px; cursor: pointer; transition: background 0.15s; box-sizing: border-box; }
-.pm-rule-item:hover { background: var(--bg-active); }
-.pm-rule-item.active { background: var(--accent-muted); border-left: 3px solid var(--accent); padding-left: 11px; }
+.mono { font-family: var(--font-mono); }
+.dlg-row-title.mono { font-size: 12px; }
 
-.pm-checkbox-container { display: flex; align-items: center; justify-content: center; position: relative; cursor: pointer; user-select: none; width: 16px; height: 16px; flex-shrink: 0; margin: 0; }
-.pm-checkbox-container input { position: absolute; opacity: 0; cursor: pointer; height: 0; width: 0; }
-.pm-checkmark { position: absolute; top: 0; left: 0; height: 16px; width: 16px; background-color: var(--bg-deepest); border: 1px solid var(--fg-muted); border-radius: 4px; transition: border-color 0.2s, background-color 0.2s; box-sizing: border-box; }
-.pm-checkbox-container:hover input ~ .pm-checkmark { border-color: var(--accent); }
-.pm-checkbox-container input:checked ~ .pm-checkmark { background-color: var(--accent); border-color: var(--accent); }
-.pm-checkmark:after { content: ""; position: absolute; display: none; }
-.pm-checkbox-container input:checked ~ .pm-checkmark:after { display: block; }
-.pm-checkbox-container .pm-checkmark:after { left: 50%; top: 45%; width: 4px; height: 9px; border: solid white; border-width: 0 2px 2px 0; transform: translate(-50%, -50%) rotate(45deg); }
+/* Draggable divider between the list and the editor */
+.mr-resizer { width: 8px; margin: 0 -4px; flex-shrink: 0; cursor: col-resize; position: relative; z-index: 2; }
+.mr-resizer::after {
+  content: ''; position: absolute; top: 12px; bottom: 24px; left: 3px; width: 2px; border-radius: 1px;
+  background: transparent; transition: background 0.15s;
+}
+.mr-resizer:hover::after { background: var(--accent); }
 
-.pm-rule-text-stack { flex: 1; display: flex; flex-direction: column; min-width: 0; justify-content: center; }
-.pm-rule-pattern { font-family: 'Consolas', monospace; font-size: 11px; color: var(--fg-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
-.pm-rule-target { font-family: 'Consolas', monospace; font-size: 10px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; margin-top: 2px; }
-.pm-rule-item.active .pm-rule-pattern { color: var(--fg-primary); font-weight: bold; }
-.pm-rule-item.active .pm-rule-target { color: var(--fg-muted); }
-
-.pm-rule-del { background: transparent; border: 1px solid transparent; color: var(--fg-muted); cursor: pointer; padding: 4px; border-radius: 5px; display: flex; align-items: center; justify-content: center; transition: all 0.15s; flex-shrink: 0; }
-.pm-rule-del:hover { background: var(--error-muted) !important; border-color: rgba(239,68,68,.3) !important; color: var(--error) !important; }
-
-.pm-empty-sidebar { padding: 40px 20px; text-align: center; color: var(--fg-placeholder); font-size: 12px; line-height: 1.6; }
-
-/* Agent-owned rules: same row metrics as the user's so the list still scans as
-   one column, but tinted and non-interactive so ownership is never ambiguous. */
-.pm-agent-header { display: flex; align-items: center; gap: 6px; padding: 6px 14px; background: var(--warning-muted); border-bottom: 1px solid var(--border-subtle); }
-.pm-agent-tag { font-size: 8px; font-weight: 700; letter-spacing: 0.4px; padding: 1px 4px; border-radius: 3px; background: var(--warning); color: #1a1b1c; flex-shrink: 0; }
-.pm-agent-owner { flex: 1; min-width: 0; font-size: 10px; color: var(--fg-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pm-agent-stop { font-size: 10px; font-family: inherit; padding: 1px 7px; border-radius: 4px; background: var(--warning); color: #1a1b1c; font-weight: 600; border: none; cursor: pointer; flex-shrink: 0; }
-.pm-agent-stop:hover { filter: brightness(1.1); }
-.pm-agent-stop:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.pm-rule-item--agent { background: var(--warning-muted); }
-.pm-rule-item--agent:hover { filter: brightness(1.08); }
-.pm-rule-item--agent.active { border-left: 3px solid var(--warning); padding-left: 11px; background: var(--warning-muted); filter: brightness(1.12); }
-.pm-agent-ghost { font-size: 10px; font-family: inherit; padding: 1px 7px; border-radius: 4px; background: transparent; border: 1px solid var(--warning); color: var(--fg-secondary); cursor: pointer; flex-shrink: 0; }
-.pm-agent-ghost:hover { background: var(--surface-hover-strong); color: var(--fg-primary); }
-/* Sits where the user's rows put their delete button, so both kinds of row
-   keep the same three-column rhythm. */
-.pm-agent-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warning); flex-shrink: 0; margin: 0 7px; }
+/* Agent-owned rewrites: same row metrics, tinted so ownership is never ambiguous. */
+.mr-agent-head {
+  display: flex; align-items: center; gap: 4px;
+  margin: 2px 0 4px; padding: 4px 4px 4px 8px;
+  border-radius: 9px;
+  background: var(--warning-muted);
+}
+.mr-agent-icon { color: var(--warning); flex-shrink: 0; }
+.mr-agent-owner { flex: 1; min-width: 0; font-size: 11.5px; font-weight: 600; color: var(--fg-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-left: 2px; }
+.mr-agent-stop { padding: 0 8px; }
+.mr-agent-row { background: color-mix(in srgb, var(--warning) 7%, transparent); }
+.mr-agent-row:hover { background: var(--warning-muted); }
+.mr-agent-row.active { background: color-mix(in srgb, var(--warning) 26%, transparent); color: var(--fg-primary); }
+.mr-agent-row.active .dlg-row-sub { color: var(--fg-secondary); }
+.mr-agent-row.active .check { border-color: var(--border); }
+.mr-agent-row.active .check:checked { background: var(--accent); }
+.mr-agent-row.active .check:checked::after { border-color: #fff; }
+.mr-agent-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warning); flex-shrink: 0; margin: 0 6px; }
+.mr-agent-divider { height: 1px; margin: 6px 4px; background: var(--border-subtle); }
 
 /* "This field is yours now, not the agent's." */
-.pm-owned {
-  font-size: 8px; font-weight: 700; letter-spacing: 0.3px; text-transform: uppercase;
-  padding: 1px 4px; border-radius: 3px; margin-left: 4px;
-  background: var(--accent); color: #fff; flex-shrink: 0;
-}
+.mr-owned { height: 15px; padding: 0 5px; font-size: 9.5px; margin-left: 4px; vertical-align: 1px; }
+.dlg-row.active .mr-owned { background: rgba(255, 255, 255, 0.25); color: #fff; }
+.mr-agent-row.active .mr-owned { background: var(--accent-muted); color: var(--accent); }
+.form-section-title { display: flex; align-items: center; }
 
-/* Ownership banner above the shared editor. */
-.pm-agent-notice {
-  font-size: 11px; line-height: 1.6; color: var(--fg-secondary);
-  background: var(--warning-muted); border-bottom: 1px solid var(--warning);
-  padding: 8px 24px; flex-shrink: 0;
-}
-.pm-agent-divider { height: 1px; background: var(--border); }
-.pm-agent-link { color: var(--accent); cursor: pointer; text-decoration: underline; }
-.pm-agent-link:hover { filter: brightness(1.15); }
-
-.pm-sidebar-footer { padding: 14px 16px; background: var(--bg-modal); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
-.toggle { display: flex; align-items: center; justify-content: space-between; cursor: pointer; color: var(--fg-muted); font-weight: 600; font-size: 12px; }
-.toggle.active { color: var(--accent); }
-.toggle-label { font-size: 12px; }
-.switch { width: 32px; height: 18px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 14px; position: relative; transition: all 0.3s; box-sizing: border-box; }
-.switch::after { content: ''; position: absolute; top: 1px; left: 1px; width: 14px; height: 14px; background: var(--fg-muted); border-radius: 50%; transition: transform 0.3s, background 0.3s; }
-.toggle.active .switch { background: var(--accent-muted); border-color: var(--accent); }
-.toggle.active .switch::after { transform: translateX(14px); background: var(--accent); }
-.pm-divider-horizontal { width: 100%; height: 1px; background: var(--border); }
-.ghost-btn { display: flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px; background: transparent; border: 1px solid var(--border); color: var(--fg-muted); border-radius: 5px; cursor: pointer; font-size: 11px; font-weight: 500; transition: all 0.15s; }
-.ghost-btn:hover { background: var(--surface-hover-strong); color: var(--fg-primary); border-color: var(--fg-muted); }
-
-.pm-main-area { flex: 1; display: flex; flex-direction: column; background: var(--bg-main); min-width: 0; }
-.pm-main-empty { flex: 1; display: flex; justify-content: center; align-items: center; color: var(--fg-placeholder); font-size: 13px; }
-.pm-header { display: flex; justify-content: space-between; align-items: center; padding: 0 16px; height: 44px; background: var(--bg-sidebar); border-bottom: 1px solid var(--border); flex-shrink: 0; }
-.pm-title { font-size: 13px; font-weight: 600; color: var(--fg-primary); display: flex; align-items: center; gap: 6px; }
-.pm-close-btn { background: none; border: none; cursor: pointer; color: var(--fg-muted); padding: 4px; border-radius: 4px; display: flex; align-items: center; justify-content: center; transition: background 0.12s, color 0.12s; }
-.pm-close-btn:hover { background: var(--surface-hover-strong); color: var(--fg-primary); }
-
-.pm-editor-area { flex: 1; display: flex; flex-direction: column; overflow: auto; }
-
-.pm-routing-box { background: var(--bg-sidebar); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-.pm-routing-header { background: var(--bg-active); padding: 10px 16px; font-size: 12px; font-weight: 700; color: var(--fg-secondary); border-bottom: 1px solid var(--border); }
-.pm-routing-header.target-header { background: var(--accent-muted); color: var(--accent); border-bottom-color: var(--accent-border); }
-.pm-routing-box.target { border-color: var(--accent-border); }
-.pm-routing-body { padding: 16px; display: flex; flex-direction: column; gap: 8px; }
-.pm-routing-label { font-size: 11px; font-weight: 600; color: var(--fg-muted); letter-spacing: 0.5px; }
-.pm-routing-input { width: 100%; background: var(--bg-deepest); border: 1px solid var(--border); color: var(--fg-primary); padding: 12px 16px; border-radius: 6px; font-size: 14px; font-family: 'Consolas', monospace; outline: none; transition: border-color 0.2s, box-shadow 0.2s; box-sizing: border-box; }
-.pm-routing-input:focus { border-color: var(--accent); box-shadow: var(--focus-ring); }
-.pm-routing-helper { font-size: 11px; color: var(--fg-muted); }
-.pm-routing-arrow { display: flex; justify-content: center; align-items: center; padding: 8px 0; }
-
-.pm-footer { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 16px; background: var(--bg-sidebar); border-top: 1px solid var(--border); flex-shrink: 0; }
-.pm-btn-cancel { background: transparent; color: var(--fg-secondary); border: 1px solid var(--border); border-radius: 6px; padding: 6px 20px; font-weight: 500; font-size: 12px; cursor: pointer; transition: all 0.15s; }
-.pm-btn-cancel:hover { background: var(--surface-hover-strong); color: var(--fg-primary); border-color: var(--fg-muted); }
-.pm-btn-execute { background: var(--accent); color: #fff; border: none; border-radius: 6px; padding: 6px 24px; font-weight: 500; font-size: 12px; cursor: pointer; transition: background 0.15s; }
-.pm-btn-execute:hover { background: var(--accent-hover); }
+.mr-notice { margin-bottom: 14px; }
+.mr-arrow { display: flex; justify-content: center; padding: 10px 0 0; color: var(--accent); }
+.mr-to { margin-top: 4px; }
 </style>

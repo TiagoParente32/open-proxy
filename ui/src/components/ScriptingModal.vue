@@ -5,6 +5,8 @@ import { python } from '@codemirror/lang-python'
 import { EditorView } from '@codemirror/view'
 import { cmTheme } from '../composables/useTheme'
 import { useEdgeResize } from '../composables/useEdgeResize'
+import { FileCode, Plus, Trash2, Save, AlignLeft, Check, CircleAlert, ExternalLink } from '@lucide/vue'
+import DialogShell from './DialogShell.vue'
 import {
   showScriptingModal,
   scripts,
@@ -17,7 +19,8 @@ const draftName    = ref('')
 const draftEnabled = ref(false)
 const saving       = ref(false)
 const renaming     = ref(false)
-const modalRef     = ref(null)
+const shellRef     = ref(null)
+const modalRef     = computed(() => shellRef.value?.el)
 const { modalStyle, startResize } = useEdgeResize(modalRef, { minW: 500, minH: 380 })
 
 const selectedScript = computed(() => scripts.value.find(s => s.id === selectedScriptId.value) ?? null)
@@ -153,391 +156,144 @@ const formatCode = () => {
 </script>
 
 <template>
-  <div v-if="showScriptingModal" class="modal-overlay" @mousedown.self="showScriptingModal = false"
-       @keydown.shift.alt.f.prevent="formatCode">
-    <div class="modal-content" ref="modalRef" :style="modalStyle">
-      <span class="resize-edge resize-n"  @mousedown.prevent.stop="startResize('n',  $event)"></span>
-      <span class="resize-edge resize-ne" @mousedown.prevent.stop="startResize('ne', $event)"></span>
-      <span class="resize-edge resize-e"  @mousedown.prevent.stop="startResize('e',  $event)"></span>
-      <span class="resize-edge resize-se" @mousedown.prevent.stop="startResize('se', $event)"></span>
-      <span class="resize-edge resize-s"  @mousedown.prevent.stop="startResize('s',  $event)"></span>
-      <span class="resize-edge resize-sw" @mousedown.prevent.stop="startResize('sw', $event)"></span>
-      <span class="resize-edge resize-w"  @mousedown.prevent.stop="startResize('w',  $event)"></span>
-      <span class="resize-edge resize-nw" @mousedown.prevent.stop="startResize('nw', $event)"></span>
+  <DialogShell ref="shellRef" :open="showScriptingModal" @close="showScriptingModal = false"
+               title="Scripts" subtitle="Python hooks that run on every flow passing through the proxy"
+               :icon="FileCode" width="920px" height="600px" :dialog-style="modalStyle" flush>
+    <template #chrome>
+      <span v-for="d in ['n','ne','e','se','s','sw','w','nw']" :key="d" :class="['resize-edge', `resize-${d}`]"
+            @mousedown.prevent.stop="startResize(d, $event)" />
+    </template>
 
-      <div class="modal-header">
-        <div class="header-left">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="16 18 22 12 16 6"/>
-            <polyline points="8 6 2 12 8 18"/>
-          </svg>
-          <strong>Scripts</strong>
-          <span class="scripts-count">{{ scripts.length }} script{{ scripts.length !== 1 ? 's' : '' }}</span>
-        </div>
-        <button class="close-btn" @click="showScriptingModal = false">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-          </svg>
-        </button>
-      </div>
+    <template #header-actions>
+      <span class="badge">{{ scripts.length }} script{{ scripts.length !== 1 ? 's' : '' }}</span>
+    </template>
 
-      <!-- Body: sidebar + editor -->
-      <div class="modal-body">
-
-        <div class="sidebar">
-          <div class="sidebar-list">
-            <div
-              v-for="s in scripts"
-              :key="s.id"
-              class="script-row"
-              :class="{ active: s.id === selectedScriptId, errored: !!s.error }"
-              @click="selectScript(s.id)"
-            >
-              <label class="script-checkbox" @click.stop title="Enable / disable script">
-                <input type="checkbox" :checked="s.enabled" @change="toggleScriptEnabled(s.id, $event.target.checked)" />
-                <span class="script-checkmark"></span>
-              </label>
-              <span class="script-name">{{ s.name }}</span>
-              <button
-                class="script-del"
-                @click.stop="deleteScript(s.id)"
-                title="Delete script"
-              >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="3 6 5 6 21 6"/>
-                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-                  <line x1="10" y1="11" x2="10" y2="17"/>
-                  <line x1="14" y1="11" x2="14" y2="17"/>
-                </svg>
-              </button>
-            </div>
-            <div v-if="scripts.length === 0" class="sidebar-empty">
-              No scripts yet.<br>Click Add Script to create one.
-            </div>
-          </div>
-          <button class="add-btn" @click="addScript">
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-              <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
-            </svg>
-            Add Script
-          </button>
+    <div class="dlg-split" @keydown.shift.alt.f.prevent="formatCode">
+      <!-- Script list -->
+      <aside class="dlg-list sc-list">
+        <div class="dlg-list-head">
+          <span class="grow">Scripts</span>
+          <button class="btn sm icon btn-plain" @click="addScript" title="Add script"><Plus :size="15" :stroke-width="2" /></button>
         </div>
 
-        <div class="editor-panel" v-if="selectedScript">
-
-          <div class="editor-toolbar">
-            <input
-              class="name-input"
-              v-model="draftName"
-              @blur="submitRename(selectedScript.id, draftName)"
-              @keydown.enter.prevent="$event.target.blur()"
-              placeholder="Script name"
-              spellcheck="false"
-            />
-            <div class="toolbar-right">
-              <label class="toggle-row">
-                <button class="toggle-btn" :class="{ active: draftEnabled }" @click="toggleEnabled">
-                  <span class="toggle-track"><span class="toggle-thumb"/></span>
-                  <span class="toggle-text">{{ draftEnabled ? 'On' : 'Off' }}</span>
-                </button>
-              </label>
-              <span v-if="hasUnsavedChanges" class="unsaved-badge">Unsaved</span>
-              <button class="format-btn" :class="{ done: formatting }" @click="formatCode" title="Format code (PEP 8) — Shift+Alt+F">
-                <svg v-if="!formatting" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                  <line x1="21" y1="10" x2="7" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="21" y1="18" x2="7" y2="18"/>
-                </svg>
-                <svg v-else width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--setup-success)" stroke-width="2.5" stroke-linecap="round">
-                  <polyline points="20 6 9 17 4 12"/>
-                </svg>
-                {{ formatting ? 'Formatted' : 'Format' }}
-              </button>
-              <button class="save-btn" :class="{ saved: saving }" @click="save">
-                <svg v-if="!saving" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-                  <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
-                  <polyline points="17 21 17 13 7 13 7 21"/>
-                  <polyline points="7 3 7 8 15 8"/>
-                </svg>
-                <svg v-else width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--setup-success)" stroke-width="2.5" stroke-linecap="round">
-                  <polyline points="20 6 9 17 4 12"/>
-                </svg>
-                {{ saving ? 'Saved' : 'Save' }}
-              </button>
+        <div class="dlg-list-scroll">
+          <div v-for="s in scripts" :key="s.id" class="dlg-row"
+               :class="{ active: s.id === selectedScriptId, disabled: !s.enabled, errored: !!s.error }"
+               @click="selectScript(s.id)">
+            <input type="checkbox" class="check" :checked="s.enabled" title="Enable / disable script"
+                   @click.stop @change="toggleScriptEnabled(s.id, $event.target.checked)" />
+            <div class="dlg-row-text">
+              <span class="dlg-row-title">{{ s.name }}</span>
+              <span v-if="s.error" class="dlg-row-sub sc-row-error">Error — auto-disabled</span>
+            </div>
+            <CircleAlert v-if="s.error" :size="14" :stroke-width="2" class="sc-err-icon" />
+            <div class="dlg-row-actions">
+              <button class="btn sm icon btn-plain danger" @click.stop="deleteScript(s.id)" title="Delete script"><Trash2 :size="13" /></button>
             </div>
           </div>
 
-          <div class="editor-wrap">
-            <Codemirror
-              v-model="draftContent"
-              :extensions="extensions"
-              :autofocus="true"
-              style="height: 100%; font-size: 12.5px;"
-            />
+          <div v-if="scripts.length === 0" class="dlg-empty">
+            <span class="dlg-empty-sub">No scripts yet. Add one to start rewriting traffic with Python.</span>
+            <button class="btn sm btn-tinted" @click="addScript"><Plus :size="13" :stroke-width="2.25" />Add Script</button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Editor -->
+      <section class="dlg-detail sc-detail">
+        <template v-if="selectedScript">
+          <div class="sc-toolbar">
+            <input class="input sc-name" v-model="draftName" placeholder="Script name" spellcheck="false"
+                   @blur="submitRename(selectedScript.id, draftName)"
+                   @keydown.enter.prevent="$event.target.blur()" />
+            <button type="button" class="sc-toggle" role="switch" :aria-checked="draftEnabled"
+                    :title="draftEnabled ? 'Script is on' : 'Script is off'" @click="toggleEnabled">
+              <span class="switch sm" :class="{ on: draftEnabled }" />
+              <span>{{ draftEnabled ? 'On' : 'Off' }}</span>
+            </button>
+            <span v-if="hasUnsavedChanges" class="badge warning">Unsaved</span>
+            <span class="sc-spacer" />
+            <button class="btn sm" :class="{ 'sc-done': formatting }" @click="formatCode" title="Format code (PEP 8) — Shift+Alt+F">
+              <Check v-if="formatting" :size="13" :stroke-width="2.5" />
+              <AlignLeft v-else :size="13" :stroke-width="2" />
+              {{ formatting ? 'Formatted' : 'Format' }}
+            </button>
+            <button class="btn sm btn-primary" :class="{ 'sc-saved': saving }" @click="save" title="Save script">
+              <Check v-if="saving" :size="13" :stroke-width="2.5" />
+              <Save v-else :size="13" :stroke-width="2" />
+              {{ saving ? 'Saved' : 'Save' }}
+            </button>
           </div>
 
-          <div v-if="selectedScript.error" class="error-panel">
-            <div class="error-panel-header">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px">
-                <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
-              </svg>
-              Script error — auto-disabled
+          <div class="editor-well sc-editor">
+            <Codemirror v-model="draftContent" :extensions="extensions" :autofocus="true"
+                        style="height: 100%; font-size: 12.5px;" />
+          </div>
+
+          <div v-if="selectedScript.error" class="notice danger sc-error">
+            <CircleAlert :size="15" :stroke-width="2" />
+            <div class="sc-error-body">
+              <strong>Script error — auto-disabled</strong>
+              <pre class="sc-error-pre">{{ selectedScript.error }}</pre>
             </div>
-            <pre class="error-pre">{{ selectedScript.error }}</pre>
           </div>
+        </template>
 
+        <div v-else class="dlg-empty">
+          <FileCode :size="30" :stroke-width="1.5" />
+          <span class="dlg-empty-title">No Script Selected</span>
+          <span class="dlg-empty-sub">Select a script on the left, or add one to start rewriting traffic.</span>
         </div>
-
-        <div v-else class="editor-panel empty-panel">
-          <p>No script selected</p>
-        </div>
-
-      </div>
-
-      <div class="modal-footer-hint">
-        Hooks: <code>request(flow)</code> · <code>response(flow)</code> · <code>websocket_message(flow)</code> · <code>error(flow)</code>
-        &nbsp;·&nbsp;
-        <a href="#" @click.prevent="openApiDocs">mitmproxy flow API ↗</a>
-      </div>
-
+      </section>
     </div>
-  </div>
+
+    <template #footer>
+      <span class="dlg-footer-note sc-hooks">
+        Hooks <code>request(flow)</code> <code>response(flow)</code> <code>websocket_message(flow)</code> <code>error(flow)</code>
+      </span>
+      <span class="spacer" />
+      <button class="btn btn-plain" @click="openApiDocs"><ExternalLink :size="13" />Flow API</button>
+      <button class="btn btn-primary" @click="showScriptingModal = false">Done</button>
+    </template>
+  </DialogShell>
 </template>
 
 <style scoped>
-.modal-overlay {
-  position: fixed; inset: 0;
-  background: var(--overlay);
-  display: flex; align-items: center; justify-content: center;
-  z-index: 1000;
-}
-.modal-content {
-  background: var(--bg-modal);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  width: 860px;
-  max-width: calc(100vw - 20px);
-  height: 560px;
-  max-height: calc(100vh - 40px);
-  min-width: 500px;
-  min-height: 380px;
-  display: flex;
-  flex-direction: column;
-  box-shadow: var(--shadow-lg);
-  overflow: hidden;
-  position: relative;
-}
-.resize-edge { position: absolute; z-index: 10; }
-.resize-n, .resize-s { left: 8px; right: 8px; height: 6px; cursor: ns-resize; }
-.resize-e, .resize-w { top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
-.resize-n { top: 0; } .resize-s { bottom: 0; } .resize-e { right: 0; } .resize-w { left: 0; }
-.resize-ne, .resize-nw, .resize-se, .resize-sw { width: 12px; height: 12px; }
-.resize-ne { top: 0; right: 0; cursor: nesw-resize; } .resize-nw { top: 0; left: 0; cursor: nwse-resize; }
-.resize-se { bottom: 0; right: 0; cursor: nwse-resize; } .resize-sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.sc-list { width: 230px; }
+.dlg-row.errored:not(.active) .dlg-row-title { color: var(--error); }
+.sc-row-error { font-family: inherit; color: var(--error); }
+.dlg-row.active .sc-row-error { color: rgba(255, 255, 255, 0.85); }
+.sc-err-icon { flex-shrink: 0; color: var(--error); }
+.dlg-row.active .sc-err-icon { color: #fff; }
+.dlg-row:hover .sc-err-icon { display: none; }
 
-.modal-header {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 11px 14px 10px;
-  border-bottom: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-}
-.header-left { display: flex; align-items: center; gap: 8px; }
-.modal-header strong { font-size: 13px; color: var(--fg-primary); }
-.scripts-count { font-size: 11px; color: var(--fg-muted); background: var(--bg-active); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; }
-.close-btn {
-  background: none; border: none; cursor: pointer;
-  color: var(--fg-muted); padding: 4px; border-radius: 4px;
-  display: flex; align-items: center; justify-content: center;
-  transition: background 0.12s, color 0.12s;
-}
-.close-btn:hover { background: var(--surface-hover-strong); color: var(--fg-primary); }
+.sc-detail { gap: 10px; overflow: hidden; }
 
-.modal-body {
-  display: flex;
-  flex: 1;
-  overflow: hidden;
+.sc-toolbar { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.sc-name { flex: 0 1 260px; min-width: 120px; font-weight: 600; }
+.sc-toggle { border: none; background: none; padding: 0 4px; font: inherit; cursor: default; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-secondary); min-width: 44px; user-select: none; }
+.sc-spacer { flex: 1; }
+.btn.sc-done { color: var(--success); }
+.btn-primary.sc-saved { background: var(--success); }
+
+.sc-editor { display: flex; flex-direction: column; min-height: 0; }
+.sc-editor :deep(.cm-editor) { height: 100%; }
+.sc-editor :deep(.cm-scroller) { overflow: auto; }
+
+.sc-error { flex-shrink: 0; max-height: 140px; overflow: auto; }
+.sc-error-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.sc-error-body strong { font-size: 12px; font-weight: 600; color: var(--error); }
+.sc-error-pre {
+  margin: 0;
+  font-family: var(--font-mono); font-size: 11px; line-height: 1.5;
+  color: var(--fg-primary);
+  white-space: pre-wrap; word-break: break-all; user-select: text;
 }
 
-.sidebar {
-  width: 180px;
-  flex-shrink: 0;
-  border-right: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-sidebar);
+.sc-hooks { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
+.sc-hooks code {
+  padding: 1px 5px; border-radius: 5px;
+  background: var(--glass-hover); color: var(--fg-secondary);
+  font-family: var(--font-mono); font-size: 10.5px;
 }
-.sidebar-list { flex: 1; overflow-y: auto; padding: 6px 0; }
-.sidebar-empty {
-  padding: 30px 14px;
-  text-align: center;
-  font-size: 11.5px;
-  color: var(--fg-placeholder);
-  line-height: 1.6;
-}
-.script-row {
-  display: flex; align-items: center; gap: 7px;
-  padding: 0 10px;
-  height: 36px;
-  cursor: pointer;
-  font-size: 12.5px; color: var(--fg-secondary);
-  transition: background 0.1s;
-  position: relative;
-  box-sizing: border-box;
-}
-.script-row:hover { background: var(--surface-hover); }
-.script-row.active { background: var(--bg-active); color: var(--fg-primary); }
-.script-row.errored .script-name { color: var(--setup-error); }
-
-.script-checkbox {
-  display: flex; align-items: center; justify-content: center;
-  position: relative; cursor: pointer; user-select: none;
-  width: 15px; height: 15px; flex-shrink: 0;
-}
-.script-checkbox input { position: absolute; opacity: 0; cursor: pointer; height: 0; width: 0; }
-.script-checkmark {
-  position: absolute; top: 0; left: 0;
-  height: 15px; width: 15px;
-  background-color: var(--bg-deepest);
-  border: 1px solid var(--fg-muted); border-radius: 3px;
-  transition: border-color 0.15s, background-color 0.15s;
-  box-sizing: border-box;
-}
-.script-checkbox:hover input ~ .script-checkmark { border-color: var(--accent); }
-.script-checkbox input:checked ~ .script-checkmark { background-color: var(--accent); border-color: var(--accent); }
-.script-checkmark:after { content: ""; position: absolute; display: none; }
-.script-checkbox input:checked ~ .script-checkmark:after { display: block; }
-.script-checkbox .script-checkmark:after {
-  left: 50%; top: 45%; width: 3px; height: 7px;
-  border: solid white; border-width: 0 2px 2px 0;
-  transform: translate(-50%, -50%) rotate(45deg);
-}
-
-.script-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.script-del {
-  background: transparent; border: 1px solid transparent;
-  cursor: pointer; color: var(--fg-muted); padding: 3px;
-  border-radius: 4px; display: flex; align-items: center; justify-content: center;
-  transition: all 0.15s; flex-shrink: 0;
-}
-.script-del:hover { background: var(--error-muted) !important; border-color: rgba(239,68,68,.3) !important; color: var(--error) !important; }
-
-.add-btn {
-  display: flex; align-items: center; gap: 6px;
-  margin: 6px 8px;
-  padding: 6px 10px;
-  font-size: 12px; color: var(--fg-muted);
-  background: none; border: 1px dashed var(--border);
-  border-radius: 5px; cursor: pointer;
-  transition: background 0.12s, color 0.12s, border-color 0.12s;
-}
-.add-btn:hover { background: var(--surface-hover); color: var(--fg-primary); border-color: var(--fg-muted); }
-
-.editor-panel {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.empty-panel {
-  align-items: center; justify-content: center;
-  color: var(--fg-placeholder); font-size: 13px;
-}
-
-.editor-toolbar {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 7px 12px;
-  border-bottom: 1px solid var(--border-subtle);
-  flex-shrink: 0; gap: 10px;
-}
-.name-input {
-  background: none; border: none; outline: none;
-  font-size: 12.5px; font-weight: 600; color: var(--fg-primary);
-  flex: 1; min-width: 0;
-  padding: 2px 4px; border-radius: 3px;
-  transition: background 0.1s;
-}
-.name-input:hover { background: var(--surface-hover); }
-.name-input:focus { background: var(--bg-input); box-shadow: 0 0 0 1px var(--border-focus); }
-
-.toolbar-right { display: flex; align-items: center; gap: 8px; }
-.toggle-row { display: flex; align-items: center; }
-.toggle-btn {
-  display: flex; align-items: center; gap: 5px;
-  background: none; border: none; cursor: pointer; padding: 0;
-}
-.toggle-track {
-  width: 26px; height: 15px; border-radius: 8px;
-  background: var(--bg-active); border: 1px solid var(--border);
-  position: relative; transition: background 0.15s, border-color 0.15s;
-  display: flex; align-items: center;
-}
-.toggle-btn.active .toggle-track { background: var(--accent); border-color: var(--accent); }
-.toggle-thumb {
-  width: 11px; height: 11px; border-radius: 50%;
-  background: var(--fg-muted); position: absolute; left: 1px;
-  transition: transform 0.15s, background 0.15s;
-}
-.toggle-btn.active .toggle-thumb { transform: translateX(11px); background: #fff; }
-.toggle-text { font-size: 11px; color: var(--fg-muted); min-width: 16px; }
-
-.unsaved-badge {
-  font-size: 10.5px; color: var(--fg-muted);
-  background: var(--bg-active); border: 1px solid var(--border);
-  border-radius: 4px; padding: 2px 6px;
-}
-.save-btn {
-  display: flex; align-items: center; gap: 5px;
-  padding: 4px 10px; font-size: 12px; font-weight: 500;
-  background: var(--accent); color: #fff;
-  border: none; border-radius: 5px; cursor: pointer;
-  transition: background 0.12s;
-}
-.save-btn:hover { background: var(--accent-hover); }
-.save-btn.saved { background: rgba(16,185,129,.8); }
-
-.format-btn {
-  display: flex; align-items: center; gap: 5px;
-  padding: 4px 9px; font-size: 12px; font-weight: 500;
-  background: var(--bg-active); color: var(--fg-muted);
-  border: 1px solid var(--border); border-radius: 5px; cursor: pointer;
-  transition: all 0.12s;
-}
-.format-btn:hover { background: var(--surface-hover); color: var(--fg-primary); border-color: var(--fg-muted); }
-.format-btn.done { color: var(--setup-success); border-color: rgba(16,185,129,.4); }
-
-.editor-wrap {
-  flex: 1; overflow: hidden;
-}
-.editor-wrap :deep(.cm-editor) { height: 100%; }
-.editor-wrap :deep(.cm-scroller) { overflow: auto; }
-
-.error-panel {
-  flex-shrink: 0;
-  background: rgba(239,68,68,.07);
-  border-top: 1px solid rgba(239,68,68,.2);
-  padding: 9px 12px;
-  max-height: 130px; overflow: auto;
-}
-.error-panel-header {
-  display: flex; align-items: center; gap: 6px;
-  font-size: 11.5px; font-weight: 600; color: var(--setup-error);
-  margin-bottom: 5px;
-}
-.error-pre {
-  font-size: 11px; color: var(--setup-error);
-  white-space: pre-wrap; word-break: break-all;
-  margin: 0; font-family: 'Menlo', 'Consolas', monospace; line-height: 1.5;
-}
-
-.modal-footer-hint {
-  flex-shrink: 0;
-  padding: 7px 14px;
-  font-size: 11px; color: var(--fg-placeholder);
-  border-top: 1px solid var(--border-subtle);
-}
-.modal-footer-hint code {
-  background: var(--bg-active); border-radius: 3px; padding: 1px 4px;
-  font-size: 10.5px; color: var(--fg-muted);
-}
-.modal-footer-hint a { color: var(--accent); text-decoration: none; }
-.modal-footer-hint a:hover { text-decoration: underline; }
 </style>

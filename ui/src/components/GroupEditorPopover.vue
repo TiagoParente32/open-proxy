@@ -6,6 +6,7 @@
  */
 import { ref, computed, onMounted, nextTick } from 'vue'
 import { GROUP_COLORS, groupHex } from '../composables/useRuleGroups'
+import { ChevronsDownUp, ChevronsUpDown, Ungroup, Trash2 } from '@lucide/vue'
 
 const props = defineProps({
   group: { type: Object, required: true },
@@ -52,27 +53,33 @@ const deleteGroup = () => {
 <template>
   <Teleport to="body">
     <div class="rg-backdrop" @mousedown="emit('close')" @contextmenu.prevent="emit('close')"></div>
-    <div class="rg-popover" :style="style" role="dialog" aria-label="Edit group"
+    <div class="glass-strong rg-popover" :style="style" role="dialog" aria-label="Edit group"
          @keydown.esc.stop="emit('close')">
-      <input ref="nameInput" v-model="group.name" class="rg-name-input" type="text"
+      <input ref="nameInput" v-model="group.name" class="input" type="text"
              placeholder="Name this group" maxlength="60"
              @keydown.enter.prevent="emit('close')" />
 
       <div class="rg-swatches" role="radiogroup" aria-label="Group colour">
         <button v-for="c in GROUP_COLORS" :key="c.id" type="button"
                 class="rg-swatch" :class="{ active: (group.color || 'grey') === c.id }"
-                :style="{ '--g': c.hex }" :title="c.id" role="radio"
+                :style="{ '--g': c.hex }" :title="c.id.charAt(0).toUpperCase() + c.id.slice(1)" role="radio"
                 :aria-checked="(group.color || 'grey') === c.id"
                 @click="group.color = c.id"></button>
       </div>
 
       <div class="rg-actions">
-        <button type="button" class="rg-action" @click="ctl.toggleCollapsed(group.id); emit('close')">
-          {{ group.collapsed ? 'Expand group' : 'Collapse group' }}
+        <button type="button" class="gm-item rg-action" @click="ctl.toggleCollapsed(group.id); emit('close')">
+          <component :is="group.collapsed ? ChevronsUpDown : ChevronsDownUp" :size="14" :stroke-width="1.75" />
+          {{ group.collapsed ? 'Expand Group' : 'Collapse Group' }}
         </button>
-        <button type="button" class="rg-action" @click="ungroup">Ungroup</button>
-        <button type="button" class="rg-action rg-action--danger" @click="deleteGroup">
-          Delete group{{ count ? ` and ${count} rule${count === 1 ? '' : 's'}` : '' }}
+        <button type="button" class="gm-item rg-action" @click="ungroup">
+          <Ungroup :size="14" :stroke-width="1.75" />
+          Ungroup
+        </button>
+        <div class="gm-sep"></div>
+        <button type="button" class="gm-item rg-action rg-action--danger" @click="deleteGroup">
+          <Trash2 :size="14" :stroke-width="1.75" />
+          Delete Group{{ count ? ` and ${count} Rule${count === 1 ? '' : 's'}` : '' }}
         </button>
       </div>
     </div>
@@ -83,32 +90,35 @@ const deleteGroup = () => {
 .rg-backdrop { position: fixed; inset: 0; z-index: 100000; }
 .rg-popover {
   position: fixed; z-index: 100001; width: 236px; box-sizing: border-box;
-  background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
-  box-shadow: var(--shadow-lg); padding: 10px; display: flex; flex-direction: column; gap: 10px;
+  border-radius: 14px; padding: 10px 8px 6px;
+  display: flex; flex-direction: column; gap: 10px;
+  color: var(--fg-primary); font-size: 13px;
 }
-.rg-name-input {
-  width: 100%; box-sizing: border-box; background: var(--bg-deepest);
-  border: 1px solid var(--border); color: var(--fg-primary); padding: 7px 9px;
-  border-radius: 6px; font-size: 12px; outline: none;
-}
-.rg-name-input:focus { border-color: var(--accent); box-shadow: var(--focus-ring); }
+.rg-popover > .input { margin: 0 2px; width: calc(100% - 4px); }
 
-.rg-swatches { display: flex; gap: 6px; justify-content: space-between; padding: 0 2px; }
+.rg-swatches { display: flex; gap: 4px; justify-content: space-between; padding: 0 4px; }
 .rg-swatch {
-  width: 18px; height: 18px; border-radius: 50%; border: 2px solid transparent;
-  background: var(--g); cursor: pointer; padding: 0; box-sizing: border-box;
-  transition: transform 0.1s, box-shadow 0.1s;
+  width: 18px; height: 18px; border-radius: 50%; border: none;
+  background: var(--g); cursor: default; padding: 0; box-sizing: border-box;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.15);
+  transition: transform 0.12s var(--ease), box-shadow 0.12s;
 }
 .rg-swatch:hover { transform: scale(1.12); }
-.rg-swatch.active { border-color: var(--bg-card); box-shadow: 0 0 0 2px var(--g); }
-.rg-swatch:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--fg-primary); }
+.rg-swatch.active { box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 3.5px var(--g); }
+.rg-swatch:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 3.5px var(--accent); }
 
-.rg-actions { display: flex; flex-direction: column; border-top: 1px solid var(--border-subtle); padding-top: 6px; }
+/* Menu-style actions, the same rows as .glass-menu items. */
+.rg-actions { display: flex; flex-direction: column; border-top: 1px solid var(--border-subtle); padding-top: 5px; }
 .rg-action {
-  text-align: left; background: transparent; border: none; color: var(--fg-secondary);
-  font-size: 12px; font-family: inherit; padding: 6px 8px; border-radius: 5px; cursor: pointer;
+  display: flex; align-items: center; gap: 8px;
+  padding: 4px 10px; min-height: 24px; border-radius: 6px;
+  width: 100%; text-align: left; background: transparent; border: none;
+  font: inherit; font-size: 13px; color: var(--fg-primary); cursor: default; white-space: nowrap;
 }
-.rg-action:hover { background: var(--surface-hover-strong); color: var(--fg-primary); }
-.rg-action--danger { color: var(--error); }
-.rg-action--danger:hover { background: var(--error-muted); color: var(--error); }
+.rg-action svg { flex-shrink: 0; color: var(--fg-secondary); }
+.rg-action:hover { background: var(--accent); color: #fff; }
+.rg-action:hover svg { color: #fff; }
+.rg-action--danger, .rg-action--danger svg { color: var(--error); }
+.rg-action--danger:hover { background: var(--error); color: #fff; }
+.rg-actions .gm-sep { height: 1px; background: var(--border); margin: 4px 8px; }
 </style>

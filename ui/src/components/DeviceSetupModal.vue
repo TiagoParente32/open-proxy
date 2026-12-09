@@ -43,6 +43,13 @@ import {
 } from '../store.js'
 import { ref, watch, computed, nextTick } from 'vue'
 import QRCode from 'qrcode'
+import DialogShell from './DialogShell.vue'
+import {
+    ShieldCheck, Smartphone, TabletSmartphone, MonitorSmartphone, Globe,
+    RefreshCw, Download, RotateCcw, Power, CircleAlert, TriangleAlert, Info,
+    CircleCheck, CircleX, LoaderCircle, ChevronsRight, Copy, Check, ChevronLeft,
+    ListOrdered, CodeXml, Lock, Wifi, Terminal, Compass,
+} from '@lucide/vue'
 
 const selectedSerial = ref(null)
 const selectedUdid   = ref(null)
@@ -168,33 +175,28 @@ const androidManifest = `<manifest ...>
 </manifest>`
 
 // ── XML syntax highlighter (no deps) ─────────────────────────────────────────
+// Single-pass tokenizer: chained regex replaces would re-match the
+// class="…" attributes of spans inserted by earlier passes.
 function highlightXml(code) {
-    const escaped = code
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-
-    return escaped
-        // Comments  <!-- ... -->
-        .replace(/(&lt;!--[\s\S]*?--&gt;)/g,
-            '<span class="xt-comment">$1</span>')
-        // Attribute values  ="..."
-        .replace(/=(&quot;[^&]*&quot;|"[^"]*")/g,
-            '=<span class="xt-attrval">$1</span>')
-        // Attribute names  word=
-        .replace(/\b([a-zA-Z_:][a-zA-Z0-9_:\-.]*)(?==)/g,
-            '<span class="xt-attr">$1</span>')
-        // Tag names  <tagName  or  </tagName  or  tagName>  or  tagName />
-        .replace(/(&lt;\/?|(?<=\s))([a-zA-Z_][a-zA-Z0-9_\-.:]*)/g, (m, pre, name) => {
-            if (!pre) return m
-            return `${pre}<span class="xt-tag">${name}</span>`
-        })
-        // Punctuation  < > / ? =
-        .replace(/(&lt;\/?|\/&gt;|&gt;|\?&gt;)/g,
-            '<span class="xt-punct">$1</span>')
-        // XML declaration  <?xml
-        .replace(/(&lt;\?xml)/g,
-            '<span class="xt-decl">$1</span>')
+    const esc  = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    const span = (cls, t) => `<span class="xt-${cls}">${esc(t)}</span>`
+    const re = /<!--[\s\S]*?-->|<\?xml|<\/?[A-Za-z_][\w:.-]*|[A-Za-z_:][\w:.-]*(?==)|"[^"]*"|\/?>|\?>/g
+    let out = '', last = 0, m
+    while ((m = re.exec(code))) {
+        out += esc(code.slice(last, m.index))
+        const t = m[0]
+        if (t.startsWith('<!--'))      out += span('comment', t)
+        else if (t === '<?xml')        out += span('decl', t)
+        else if (t[0] === '<') {
+            const pre = t[1] === '/' ? '</' : '<'
+            out += span('punct', pre) + span('tag', t.slice(pre.length))
+        }
+        else if (t[0] === '"')         out += span('attrval', t)
+        else if (/^[/?]?>$/.test(t))   out += span('punct', t)
+        else                           out += span('attr', t)
+        last = re.lastIndex
+    }
+    return out + esc(code.slice(last))
 }
 
 const nscHighlighted      = computed(() => highlightXml(networkSecurityConfig))
@@ -420,1175 +422,932 @@ const modalTitle = () => {
     if (deviceSetupType.value === 'browser')          return 'Browser Setup'
     return 'Device Setup'
 }
+
+// ── Presentation helpers (header icon / subtitle, status tones) ──────────────
+const headerIcon = computed(() => ({
+    android_emulator: MonitorSmartphone,
+    android_device:   Smartphone,
+    ios_simulator:    TabletSmartphone,
+    ios_device:       Smartphone,
+    vpn_mode:         ShieldCheck,
+    browser:          Globe,
+}[deviceSetupType.value] || ShieldCheck))
+
+const headerIconTone = computed(() => deviceSetupType.value === 'vpn_mode' ? 'success' : '')
+
+const headerSubtitle = computed(() => ({
+    android_emulator: 'Install the CA certificate and configure the proxy on an emulator',
+    android_device:   'Route a physical Android phone through OpenProxy',
+    ios_simulator:    'Trust the CA certificate in a booted iOS Simulator',
+    ios_device:       'Route an iPhone or iPad through OpenProxy',
+    vpn_mode:         'Capture all device traffic over a WireGuard tunnel',
+    browser:          'Point a desktop browser or CLI tool at OpenProxy',
+}[deviceSetupType.value] || 'Install the CA certificate on a device'))
+
+const wgBadgeTone = computed(() => ({
+    ready: 'success', starting: 'accent', error: 'danger',
+}[wgStatus.value] || ''))
+
+const stepBadge = (status) => ({
+    loading: { text: 'Running', tone: 'accent'  },
+    success: { text: 'Done',    tone: 'success' },
+    error:   { text: 'Failed',  tone: 'danger'  },
+    skip:    { text: 'Skipped', tone: ''        },
+}[status] || { text: 'Pending', tone: '' })
+
+const showBack = computed(() =>
+    (activePane.value === 'progress' || activePane.value === 'revert') &&
+    (deviceSetupType.value === 'android_emulator' || deviceSetupType.value === 'ios_simulator') &&
+    activeTab.value === 'devices'
+)
+
+// Primary "Install All" action lives in the footer while picking devices
+const footerInstallAll = computed(() => {
+    if (activeTab.value !== 'devices' || activePane.value !== 'pick') return null
+    if (deviceSetupType.value === 'android_emulator' && filteredAdbDevices.value.length > 1)
+        return { count: filteredAdbDevices.value.length, run: startInstallAll }
+    if (deviceSetupType.value === 'ios_simulator' && bootedSimulators.value.length > 1)
+        return { count: bootedSimulators.value.length, run: startIosInstallAll }
+    return null
+})
 </script>
 
 <template>
-  <div v-if="showDeviceSetupModal" class="modal-overlay" @mousedown.self="showDeviceSetupModal = false">
-    <div class="modal-content">
+  <DialogShell :open="showDeviceSetupModal" @close="showDeviceSetupModal = false"
+               :title="modalTitle()" :subtitle="headerSubtitle"
+               :icon="headerIcon" :icon-tone="headerIconTone"
+               width="660px" height="680px" flush>
 
-      <!-- ── Header ──────────────────────────────────── -->
-      <div class="modal-header">
-        <div class="header-left">
-          <svg v-if="deviceSetupType === 'vpn_mode'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--setup-success)" stroke-width="1.8">
-            <rect x="3" y="11" width="18" height="11" rx="2"/>
-            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-          </svg>
-          <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.8">
-            <rect x="5" y="11" width="14" height="10" rx="2"/>
-            <path d="M9 11V7a3 3 0 0 1 6 0v4"/>
-            <line x1="9" y1="15" x2="9" y2="17"/>
-            <line x1="15" y1="15" x2="15" y2="17"/>
-          </svg>
-          <strong>{{ modalTitle() }}</strong>
-          <span v-if="deviceSetupType === 'vpn_mode'" class="wg-status-pill" :class="wgStatusLabel.cls">{{ wgStatusLabel.text }}</span>
+    <template v-if="deviceSetupType === 'vpn_mode'" #header-actions>
+      <span class="badge" :class="wgBadgeTone">
+        <LoaderCircle v-if="wgStatus === 'starting'" :size="10" :stroke-width="2.5" class="spinning" />
+        {{ wgStatusLabel.text }}
+      </span>
+    </template>
+
+    <div class="ds-layout">
+
+      <!-- ── Segmented tabs ──────────────────────────────────────────── -->
+      <div v-if="deviceSetupType === 'android_emulator' || deviceSetupType === 'ios_simulator'" class="ds-tabs">
+        <div class="seg">
+          <button class="seg-item" :class="{ active: activeTab === 'devices' }" @click="activeTab = 'devices'">
+            <Smartphone :size="13" /> Devices
+          </button>
+          <button class="seg-item" :class="{ active: activeTab === 'manual' }"
+                  @click="activeTab = 'manual'; if (deviceSetupType === 'android_emulator') listAdbDevices()">
+            <ListOrdered :size="13" /> Manual
+          </button>
+          <button v-if="deviceSetupType === 'android_emulator'" class="seg-item" :class="{ active: activeTab === 'config' }"
+                  @click="activeTab = 'config'">
+            <CodeXml :size="13" /> App Config
+          </button>
         </div>
-        <button class="close-btn" @click="showDeviceSetupModal = false">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-          </svg>
-        </button>
       </div>
 
-      <!-- ── Tabs (android_emulator + ios_simulator) ───── -->
-      <div v-if="deviceSetupType === 'android_emulator' || deviceSetupType === 'ios_simulator'" class="tab-bar">
-        <button class="tab-btn" :class="{ active: activeTab === 'devices' }"
-                @click="activeTab = 'devices'">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <rect x="5" y="2" width="14" height="20" rx="2"/>
-            <circle cx="12" cy="17" r="1" fill="currentColor"/>
-          </svg>
-          Devices
-        </button>
-        <button class="tab-btn" :class="{ active: activeTab === 'manual' }"
-                @click="activeTab = 'manual'; if (deviceSetupType === 'android_emulator') listAdbDevices()">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/>
-            <line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
-          </svg>
-          Manual
-        </button>
-        <button v-if="deviceSetupType === 'android_emulator'" class="tab-btn" :class="{ active: activeTab === 'config' }"
-                @click="activeTab = 'config'">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polyline points="16 18 22 12 16 6"/>
-            <polyline points="8 6 2 12 8 18"/>
-          </svg>
-          App Config
-        </button>
+      <div v-if="deviceSetupType === 'android_device' || deviceSetupType === 'ios_device'" class="ds-tabs">
+        <div class="seg">
+          <button class="seg-item" :class="{ active: activeTab === 'manual' }" @click="activeTab = 'manual'">
+            <Wifi :size="13" /> Manual Proxy
+          </button>
+          <button class="seg-item" :class="{ active: activeTab === 'vpn' }" @click="activeTab = 'vpn'">
+            <Lock :size="13" /> VPN Mode
+            <span v-if="wgEnabled && wgStatus === 'ready'" class="ds-live-dot" />
+          </button>
+        </div>
       </div>
 
-      <!-- ── Tabs (android_device + ios_device): Manual Proxy | VPN Mode ──── -->
-      <div v-if="deviceSetupType === 'android_device' || deviceSetupType === 'ios_device'" class="tab-bar">
-        <button class="tab-btn" :class="{ active: activeTab === 'manual' }"
-                @click="activeTab = 'manual'">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/>
-            <line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
-          </svg>
-          Manual Proxy
-        </button>
-        <button class="tab-btn" :class="{ active: activeTab === 'vpn' }"
-                @click="activeTab = 'vpn'">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <rect x="3" y="11" width="18" height="11" rx="2"/>
-            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-          </svg>
-          VPN Mode
-          <span v-if="wgEnabled && wgStatus === 'ready'" class="tab-vpn-dot" />
-        </button>
+      <div v-if="deviceSetupType === 'browser'" class="ds-tabs">
+        <div class="seg">
+          <button class="seg-item" :class="{ active: activeTab === 'chrome' }" @click="activeTab = 'chrome'"><Globe :size="13" /> Chrome</button>
+          <button class="seg-item" :class="{ active: activeTab === 'firefox' }" @click="activeTab = 'firefox'"><Globe :size="13" /> Firefox</button>
+          <button class="seg-item" :class="{ active: activeTab === 'safari' }" @click="activeTab = 'safari'"><Compass :size="13" /> Safari</button>
+          <button class="seg-item" :class="{ active: activeTab === 'curl' }" @click="activeTab = 'curl'"><Terminal :size="13" /> curl / CLI</button>
+        </div>
       </div>
 
-      <!-- ══════════════════════════════════════════════
-           DEVICES TAB  (emulator / simulator)
-      ══════════════════════════════════════════════ -->
-      <div v-if="(deviceSetupType === 'android_emulator' || deviceSetupType === 'ios_simulator') && activeTab === 'devices'"
-           class="modal-body">
+      <div class="ds-scroll">
 
-        <!-- Pick pane -->
-        <template v-if="activePane === 'pick' && deviceSetupType === 'android_emulator'">
+        <!-- ══════════════════════════════════════════════
+             DEVICES TAB  (emulator / simulator)
+        ══════════════════════════════════════════════ -->
+        <template v-if="(deviceSetupType === 'android_emulator' || deviceSetupType === 'ios_simulator') && activeTab === 'devices'">
 
-          <div class="picker-top">
-            <p class="hint">Select a connected emulator to install the certificate and configure the proxy.</p>
-            <div style="display:flex;gap:6px;align-items:center">
-              <button v-if="filteredAdbDevices.length > 1" class="install-all-btn" @click="startInstallAll">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                  <polyline points="7 10 12 15 17 10"/>
-                  <line x1="12" y1="15" x2="12" y2="3"/>
-                </svg>
-                Install All ({{ filteredAdbDevices.length }})
-              </button>
-              <button class="refresh-btn" :disabled="adbDevicesLoading || avdsLoading"
-                      @click="listAdbDevices(); listAvds()" title="Refresh devices">
-                <!-- Refresh / rotate-cw icon -->
-                <svg :class="{ spinning: adbDevicesLoading || avdsLoading }"
-                     width="13" height="13" viewBox="0 0 24 24"
-                     fill="none" stroke="currentColor" stroke-width="2.2"
-                     stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="23 4 23 10 17 10"/>
-                  <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
-                </svg>
-                <span>{{ adbDevicesLoading || avdsLoading ? 'Scanning…' : 'Refresh' }}</span>
-              </button>
+          <!-- Android emulator picker -->
+          <template v-if="activePane === 'pick' && deviceSetupType === 'android_emulator'">
+            <section class="form-section">
+              <div class="ds-section-head">
+                <h3 class="form-section-title">Emulators</h3>
+                <button class="btn sm btn-plain" :disabled="adbDevicesLoading || avdsLoading"
+                        @click="listAdbDevices(); listAvds()" title="Refresh devices">
+                  <RefreshCw :size="12" :stroke-width="2.2" :class="{ spinning: adbDevicesLoading || avdsLoading }" />
+                  {{ adbDevicesLoading || avdsLoading ? 'Scanning…' : 'Refresh' }}
+                </button>
+              </div>
+
+              <div v-if="adbDevicesError" class="notice danger ds-gap">
+                <CircleAlert :size="14" />
+                <span>{{ adbDevicesError }}</span>
+              </div>
+
+              <div v-if="adbDevicesLoading && adbDevices.length === 0" class="form-group">
+                <div class="form-row ds-device" v-for="n in 2" :key="n">
+                  <div class="sk" style="width:32px;height:32px;border-radius:8px" />
+                  <div class="ds-device-text" style="gap:6px">
+                    <div class="sk" style="width:140px;height:11px" />
+                    <div class="sk" style="width:90px;height:9px" />
+                  </div>
+                </div>
+              </div>
+
+              <div v-else-if="!adbDevicesLoading && filteredAdbDevices.length === 0 && offlineAvds.length === 0 && !adbDevicesError"
+                   class="form-group">
+                <div class="dlg-empty">
+                  <MonitorSmartphone :size="30" :stroke-width="1.5" />
+                  <span class="dlg-empty-title">No emulators detected</span>
+                  <span class="dlg-empty-sub">Start your emulator, then click Refresh. Requires <code class="ic">adb</code> and <code class="ic">openssl</code> in PATH.</span>
+                </div>
+              </div>
+
+              <div v-else class="form-group">
+                <div v-for="device in filteredAdbDevices" :key="device.serial" class="form-row ds-device">
+                  <span class="ds-thumb">
+                    <MonitorSmartphone v-if="device.type === 'emulator'" :size="17" />
+                    <Smartphone v-else :size="17" />
+                  </span>
+                  <div class="ds-device-text">
+                    <span class="ds-device-name">{{ device.model }}</span>
+                    <span class="ds-device-sub">{{ device.serial }}</span>
+                  </div>
+                  <span class="badge" :class="device.type === 'emulator' ? 'accent' : 'success'">
+                    {{ device.type === 'emulator' ? 'Emulator' : 'Device' }}
+                  </span>
+                  <div class="ds-actions">
+                    <button class="btn sm btn-tinted" @click="selectAndSetup(device)">
+                      <Download :size="12" :stroke-width="2.2" /> Install
+                    </button>
+                    <button class="btn sm btn-plain danger" @click="selectAndRevert(device)" title="Remove certificate and proxy">
+                      <RotateCcw :size="12" :stroke-width="2.2" /> Revert
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Offline AVDs (configured but not running) — boot them like Android Studio's Device Manager -->
+                <div v-for="avd in offlineAvds" :key="avd.name" class="form-row ds-device">
+                  <span class="ds-thumb dim"><MonitorSmartphone :size="17" /></span>
+                  <div class="ds-device-text">
+                    <span class="ds-device-name">{{ avd.name.replace(/_/g, ' ') }}</span>
+                    <span v-if="avdBootStatus[avd.name]?.state === 'error'" class="ds-device-sub err">{{ avdBootStatus[avd.name]?.error || 'Boot failed' }}</span>
+                  </div>
+                  <span class="badge" :class="{ accent: avdBootStatus[avd.name]?.state === 'booting' || avdBootStatus[avd.name]?.state === 'launching' }">
+                    {{ avdBootStatus[avd.name]?.state === 'booting' ? 'Booting' : avdBootStatus[avd.name]?.state === 'launching' ? 'Launching' : 'Offline' }}
+                  </span>
+                  <div class="ds-actions">
+                    <button class="btn sm" :class="{ 'btn-plain danger': avdBootStatus[avd.name]?.state === 'error' }"
+                            :disabled="avdBootStatus[avd.name]?.state === 'launching' || avdBootStatus[avd.name]?.state === 'booting'"
+                            :title="avdBootStatus[avd.name]?.error || ''"
+                            @click="bootAvd(avd.name)">
+                      <LoaderCircle v-if="avdBootStatus[avd.name]?.state === 'launching' || avdBootStatus[avd.name]?.state === 'booting'" :size="12" class="spinning" />
+                      <Power v-else :size="12" :stroke-width="2.2" />
+                      {{ avdBootStatus[avd.name]?.state === 'launching' ? 'Launching…' : avdBootStatus[avd.name]?.state === 'booting' ? 'Booting…' : 'Boot' }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <p class="form-hint">Select a connected emulator to install the certificate and configure the proxy.</p>
+            </section>
+
+            <div class="notice warning ds-gap-top">
+              <TriangleAlert :size="14" />
+              <span>Emulators must be <strong>Google APIs</strong> builds — Google Play builds block root access.</span>
             </div>
-          </div>
+          </template>
 
-          <div v-if="adbDevicesError" class="alert error">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px">
-              <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
-            </svg>
-            {{ adbDevicesError }}
-          </div>
-
-          <div v-if="adbDevicesLoading && adbDevices.length === 0" class="device-list">
-            <div class="device-row" v-for="n in 2" :key="n" style="pointer-events:none">
-              <div class="sk" style="width:32px;height:32px;border-radius:7px;flex-shrink:0"/>
-              <div style="flex:1;display:flex;flex-direction:column;gap:6px">
-                <div class="sk" style="width:140px;height:11px;border-radius:3px"/>
-                <div class="sk" style="width:90px;height:9px;border-radius:3px"/>
-              </div>
-            </div>
-          </div>
-
-          <!-- Empty state -->
-          <div v-else-if="!adbDevicesLoading && filteredAdbDevices.length === 0 && offlineAvds.length === 0 && !adbDevicesError"
-               class="empty-state">
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--border)" stroke-width="1.5">
-              <path d="M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18"/>
-            </svg>
-            <p class="empty-title">No emulators detected</p>
-            <p class="empty-sub">Start your emulator, then click Refresh.</p>
-            <p class="empty-sub">Requires <code>adb</code> and <code>openssl</code> in PATH.</p>
-          </div>
-
-          <div v-else class="device-list">
-            <div v-for="device in filteredAdbDevices" :key="device.serial" class="device-row">
-              <div class="device-thumb">
-                <svg v-if="device.type === 'emulator'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                  <rect x="2" y="3" width="20" height="14" rx="2"/>
-                  <polyline points="8 21 12 17 16 21"/>
-                  <line x1="12" y1="17" x2="12" y2="21"/>
-                </svg>
-                <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                  <rect x="5" y="2" width="14" height="20" rx="2"/>
-                  <circle cx="12" cy="17" r="1" fill="currentColor"/>
-                </svg>
-              </div>
-              <div class="device-info">
-                <span class="device-model">{{ device.model }}</span>
-                <span class="device-serial">{{ device.serial }}</span>
-              </div>
-              <span class="type-badge" :class="device.type">
-                {{ device.type === 'emulator' ? 'Emulator' : 'Device' }}
+          <!-- iOS Simulator picker -->
+          <template v-if="activePane === 'pick' && deviceSetupType === 'ios_simulator'">
+            <div class="notice ds-gap" :class="macosProxyActive ? 'success' : 'warning'">
+              <CircleCheck v-if="macosProxyActive" :size="14" />
+              <TriangleAlert v-else :size="14" />
+              <span class="ds-notice-text">
+                <template v-if="macosProxyActive">macOS system proxy is on — simulator traffic is routed through OpenProxy.</template>
+                <template v-else>macOS system proxy is off. iOS Simulators share the Mac's network, so traffic won't be intercepted until you enable it.</template>
               </span>
-              <div class="row-actions">
-                <button class="pill install" @click="selectAndSetup(device)">
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                    <polyline points="7 10 12 15 17 10"/>
-                    <line x1="12" y1="15" x2="12" y2="3"/>
-                  </svg>
-                  Install
-                </button>
-                <button class="pill revert" @click="selectAndRevert(device)">
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-                    <polyline points="1 4 1 10 7 10"/>
-                    <path d="M3.51 15a9 9 0 1 0 .49-4.95"/>
-                  </svg>
-                  Revert
-                </button>
-              </div>
-            </div>
-
-            <!-- Offline AVDs (configured but not running) — boot them like Android Studio's Device Manager -->
-            <div v-for="avd in offlineAvds" :key="avd.name" class="device-row">
-              <div class="device-thumb">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                  <rect x="2" y="3" width="20" height="14" rx="2"/>
-                  <polyline points="8 21 12 17 16 21"/>
-                  <line x1="12" y1="17" x2="12" y2="21"/>
-                </svg>
-              </div>
-              <div class="device-info">
-                <span class="device-model">{{ avd.name.replace(/_/g, ' ') }}</span>
-              </div>
-              <span class="type-badge offline">
-                {{ avdBootStatus[avd.name]?.state === 'booting' ? 'Booting' : avdBootStatus[avd.name]?.state === 'launching' ? 'Launching' : 'Offline' }}
-              </span>
-              <div class="row-actions">
-                <button class="pill" :class="avdBootStatus[avd.name]?.state === 'error' ? 'revert' : 'install'"
-                        :disabled="avdBootStatus[avd.name]?.state === 'launching' || avdBootStatus[avd.name]?.state === 'booting'"
-                        :title="avdBootStatus[avd.name]?.error || ''"
-                        @click="bootAvd(avd.name)">
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-                    <path d="M12 2v6"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>
-                  </svg>
-                  {{ avdBootStatus[avd.name]?.state === 'launching' ? 'Launching…' : avdBootStatus[avd.name]?.state === 'booting' ? 'Booting…' : 'Boot' }}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div class="prereq-note">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--method-put)" stroke-width="2" style="flex-shrink:0;margin-top:1px">
-              <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
-              <line x1="12" y1="9" x2="12" y2="13"/>
-              <line x1="12" y1="17" x2="12.01" y2="17"/>
-            </svg>
-            <span>Emulators must be <strong>Google APIs</strong> builds — Google Play builds block root access.</span>
-          </div>
-        </template>
-
-        <!-- iOS Simulator picker pane -->
-        <template v-if="activePane === 'pick' && deviceSetupType === 'ios_simulator'">
-
-          <div class="os-proxy-banner" :class="{ active: macosProxyActive }">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0">
-              <circle v-if="macosProxyActive" cx="12" cy="12" r="10"/>
-              <polyline v-if="macosProxyActive" points="8 12 11 15 16 9"/>
-              <path v-else d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
-              <line v-if="!macosProxyActive" x1="12" y1="9" x2="12" y2="13"/>
-              <line v-if="!macosProxyActive" x1="12" y1="17" x2="12.01" y2="17"/>
-            </svg>
-            <span class="banner-text">
-              <template v-if="macosProxyActive">macOS system proxy is on — simulator traffic is routed through OpenProxy.</template>
-              <template v-else>macOS system proxy is off. iOS Simulators share the Mac's network, so traffic won't be intercepted until you enable it.</template>
-            </span>
-            <button v-if="!macosProxyActive" class="banner-action" :disabled="macosProxyLoading" @click="toggleMacProxy()">
-              {{ macosProxyLoading ? 'Enabling…' : 'Enable' }}
-            </button>
-          </div>
-
-          <div class="picker-top">
-            <p class="hint">Select a simulator to install the certificate. The simulator must be <strong>Booted</strong> to install.</p>
-            <div style="display:flex;gap:6px;align-items:center">
-              <button v-if="bootedSimulators.length > 1" class="install-all-btn" @click="startIosInstallAll">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                  <polyline points="7 10 12 15 17 10"/>
-                  <line x1="12" y1="15" x2="12" y2="3"/>
-                </svg>
-                Install All ({{ bootedSimulators.length }})
-              </button>
-              <button class="refresh-btn" :disabled="iosSimulatorsLoading" @click="listIosSimulators()" title="Refresh simulators">
-                <svg :class="{ spinning: iosSimulatorsLoading }"
-                     width="13" height="13" viewBox="0 0 24 24"
-                     fill="none" stroke="currentColor" stroke-width="2.2"
-                     stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="23 4 23 10 17 10"/>
-                  <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
-                </svg>
-                <span>{{ iosSimulatorsLoading ? 'Scanning…' : 'Refresh' }}</span>
+              <button v-if="!macosProxyActive" class="btn sm" :disabled="macosProxyLoading" @click="toggleMacProxy()">
+                {{ macosProxyLoading ? 'Enabling…' : 'Enable' }}
               </button>
             </div>
-          </div>
 
-          <div v-if="iosSimulatorsError" class="alert error">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px">
-              <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
-            </svg>
-            {{ iosSimulatorsError }}
-          </div>
-
-          <div v-if="iosSimulatorsLoading && iosSimulators.length === 0" class="device-list">
-            <div class="device-row" v-for="n in 2" :key="n" style="pointer-events:none">
-              <div class="sk" style="width:32px;height:32px;border-radius:7px;flex-shrink:0"/>
-              <div style="flex:1;display:flex;flex-direction:column;gap:6px">
-                <div class="sk" style="width:140px;height:11px;border-radius:3px"/>
-                <div class="sk" style="width:90px;height:9px;border-radius:3px"/>
-              </div>
-            </div>
-          </div>
-
-          <div v-else-if="!iosSimulatorsLoading && iosSimulators.length === 0 && !iosSimulatorsError"
-               class="empty-state">
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--border)" stroke-width="1.5">
-              <rect x="5" y="2" width="14" height="20" rx="2"/>
-              <circle cx="12" cy="17" r="1" fill="var(--border)"/>
-            </svg>
-            <p class="empty-title">No iOS Simulators found</p>
-            <p class="empty-sub">Open Xcode → Window → Devices and Simulators to create one.</p>
-          </div>
-
-          <div v-else class="device-list">
-            <div v-for="sim in iosSimulators" :key="sim.udid" class="device-row">
-              <div class="device-thumb">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                  <rect x="5" y="2" width="14" height="20" rx="2"/>
-                  <circle cx="12" cy="17" r="1" fill="currentColor"/>
-                </svg>
-              </div>
-              <div class="device-info">
-                <span class="device-model">{{ sim.name }}</span>
-                <span class="device-serial">{{ sim.runtime }}</span>
-              </div>
-              <span class="type-badge" :class="sim.state === 'Booted' ? 'emulator' : 'offline'">
-                {{ sim.state }}
-              </span>
-              <div class="row-actions">
-                <button v-if="sim.state !== 'Booted'" class="pill"
-                        :class="iosBootStatus[sim.udid]?.state === 'error' ? 'revert' : 'install'"
-                        :disabled="iosBootStatus[sim.udid]?.state === 'booting'"
-                        :title="iosBootStatus[sim.udid]?.error || ''"
-                        @click="bootIosSimulator(sim.udid)">
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-                    <path d="M12 2v6"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>
-                  </svg>
-                  {{ iosBootStatus[sim.udid]?.state === 'booting' ? 'Booting…' : 'Boot' }}
-                </button>
-                <button class="pill install" :disabled="sim.state !== 'Booted'"
-                        :title="sim.state !== 'Booted' ? 'Boot the simulator first' : ''"
-                        @click="selectAndSetupIos(sim)">
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                    <polyline points="7 10 12 15 17 10"/>
-                    <line x1="12" y1="15" x2="12" y2="3"/>
-                  </svg>
-                  Install
-                </button>
-                <button class="pill revert" @click="selectAndRevertIos(sim)">
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-                    <polyline points="1 4 1 10 7 10"/>
-                    <path d="M3.51 15a9 9 0 1 0 .49-4.95"/>
-                  </svg>
-                  Revert
+            <section class="form-section">
+              <div class="ds-section-head">
+                <h3 class="form-section-title">Simulators</h3>
+                <button class="btn sm btn-plain" :disabled="iosSimulatorsLoading" @click="listIosSimulators()" title="Refresh simulators">
+                  <RefreshCw :size="12" :stroke-width="2.2" :class="{ spinning: iosSimulatorsLoading }" />
+                  {{ iosSimulatorsLoading ? 'Scanning…' : 'Refresh' }}
                 </button>
               </div>
-            </div>
-          </div>
+
+              <div v-if="iosSimulatorsError" class="notice danger ds-gap">
+                <CircleAlert :size="14" />
+                <span>{{ iosSimulatorsError }}</span>
+              </div>
+
+              <div v-if="iosSimulatorsLoading && iosSimulators.length === 0" class="form-group">
+                <div class="form-row ds-device" v-for="n in 2" :key="n">
+                  <div class="sk" style="width:32px;height:32px;border-radius:8px" />
+                  <div class="ds-device-text" style="gap:6px">
+                    <div class="sk" style="width:140px;height:11px" />
+                    <div class="sk" style="width:90px;height:9px" />
+                  </div>
+                </div>
+              </div>
+
+              <div v-else-if="!iosSimulatorsLoading && iosSimulators.length === 0 && !iosSimulatorsError" class="form-group">
+                <div class="dlg-empty">
+                  <TabletSmartphone :size="30" :stroke-width="1.5" />
+                  <span class="dlg-empty-title">No iOS Simulators found</span>
+                  <span class="dlg-empty-sub">Open Xcode → Window → Devices and Simulators to create one.</span>
+                </div>
+              </div>
+
+              <div v-else class="form-group">
+                <div v-for="sim in iosSimulators" :key="sim.udid" class="form-row ds-device">
+                  <span class="ds-thumb" :class="{ dim: sim.state !== 'Booted' }"><Smartphone :size="17" /></span>
+                  <div class="ds-device-text">
+                    <span class="ds-device-name">{{ sim.name }}</span>
+                    <span class="ds-device-sub">{{ sim.runtime }}</span>
+                  </div>
+                  <span class="badge" :class="{ success: sim.state === 'Booted' }">{{ sim.state }}</span>
+                  <div class="ds-actions">
+                    <button v-if="sim.state !== 'Booted'" class="btn sm"
+                            :class="{ 'btn-plain danger': iosBootStatus[sim.udid]?.state === 'error' }"
+                            :disabled="iosBootStatus[sim.udid]?.state === 'booting'"
+                            :title="iosBootStatus[sim.udid]?.error || ''"
+                            @click="bootIosSimulator(sim.udid)">
+                      <LoaderCircle v-if="iosBootStatus[sim.udid]?.state === 'booting'" :size="12" class="spinning" />
+                      <Power v-else :size="12" :stroke-width="2.2" />
+                      {{ iosBootStatus[sim.udid]?.state === 'booting' ? 'Booting…' : 'Boot' }}
+                    </button>
+                    <button class="btn sm btn-tinted" :disabled="sim.state !== 'Booted'"
+                            :title="sim.state !== 'Booted' ? 'Boot the simulator first' : ''"
+                            @click="selectAndSetupIos(sim)">
+                      <Download :size="12" :stroke-width="2.2" /> Install
+                    </button>
+                    <button class="btn sm btn-plain danger" @click="selectAndRevertIos(sim)" title="Remove certificate">
+                      <RotateCcw :size="12" :stroke-width="2.2" /> Revert
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <p class="form-hint">Select a simulator to install the certificate. The simulator must be <strong>Booted</strong> to install.</p>
+            </section>
+          </template>
+
+          <!-- Install / revert progress -->
+          <template v-for="pane in ['progress', 'revert']" :key="pane">
+            <template v-if="activePane === pane">
+              <div class="ds-progress-head">
+                <span class="ds-progress-icon" :class="pane === 'revert' ? 'revert' : ''">
+                  <component :is="pane === 'revert' ? RotateCcw : Download" :size="18" :stroke-width="2" />
+                </span>
+                <div class="ds-device-text">
+                  <span class="ds-progress-title">
+                    <template v-if="pane === 'progress'">
+                      {{ allStepsDone(currentSetupProgress.steps) ? 'Setup Complete' : hasError(currentSetupProgress.steps) ? 'Setup Failed' : 'Installing…' }}
+                    </template>
+                    <template v-else>
+                      {{ allStepsDone(currentRevertProgress.steps) ? 'Revert Complete' : hasError(currentRevertProgress.steps) ? 'Revert Failed' : 'Reverting…' }}
+                    </template>
+                  </span>
+                  <span class="ds-device-sub">{{ currentProgressLabel }}</span>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <div v-for="(step, i) in (pane === 'progress' ? currentSetupProgress : currentRevertProgress).steps" :key="step.id"
+                     class="form-row ds-step" :class="step.status">
+                  <span class="ds-step-icon">
+                    <LoaderCircle v-if="step.status === 'loading'" :size="16" :stroke-width="2.2" class="spinning" />
+                    <CircleCheck v-else-if="step.status === 'success'" :size="16" :stroke-width="2.2" />
+                    <CircleX v-else-if="step.status === 'error'" :size="16" :stroke-width="2.2" />
+                    <ChevronsRight v-else-if="step.status === 'skip'" :size="16" :stroke-width="2" />
+                    <span v-else class="ds-step-num">{{ i + 1 }}</span>
+                  </span>
+                  <span class="ds-step-label">{{ step.label }}</span>
+                  <span class="badge" :class="stepBadge(step.status).tone">{{ stepBadge(step.status).text }}</span>
+                </div>
+              </div>
+
+              <template v-if="pane === 'progress'">
+                <div v-if="currentSetupProgress.error" class="notice danger ds-gap-top">
+                  <CircleAlert :size="14" />
+                  <span>{{ currentSetupProgress.error }}</span>
+                </div>
+                <div v-if="allStepsDone(currentSetupProgress.steps)" class="notice success ds-gap-top">
+                  <CircleCheck :size="14" />
+                  <span v-if="deviceSetupType === 'ios_simulator'">
+                    Certificate installed. Make sure macOS System Settings → Network → Proxies is set to
+                    <strong>{{ proxyIP }}:{{ proxyPort }}</strong> to route traffic.
+                  </span>
+                  <span v-else>Certificate installed and proxy configured. Traffic from this device will now be intercepted.</span>
+                </div>
+              </template>
+              <template v-else>
+                <div v-if="currentRevertProgress.error" class="notice danger ds-gap-top">
+                  <CircleAlert :size="14" />
+                  <span>{{ currentRevertProgress.error }}</span>
+                </div>
+                <div v-if="allStepsDone(currentRevertProgress.steps)" class="notice success ds-gap-top">
+                  <CircleCheck :size="14" />
+                  <span v-if="deviceSetupType === 'ios_simulator'">Certificate removed from simulator trust store.</span>
+                  <span v-else>Proxy settings and certificate removed from device.</span>
+                </div>
+              </template>
+            </template>
+          </template>
         </template>
 
-        <!-- Install progress pane -->
-        <template v-if="activePane === 'progress'">
-          <div class="progress-header">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.8" style="flex-shrink:0">
-              <rect x="2" y="3" width="20" height="14" rx="2"/>
-              <polyline points="8 21 12 17 16 21"/>
-              <line x1="12" y1="17" x2="12" y2="21"/>
-            </svg>
-            <div>
-              <div class="progress-title">
-                {{ allStepsDone(currentSetupProgress.steps) ? 'Setup Complete' : hasError(currentSetupProgress.steps) ? 'Setup Failed' : 'Installing…' }}
-              </div>
-              <div class="progress-sub">{{ currentProgressLabel }}</div>
-            </div>
-          </div>
+        <!-- ══════════════════════════════════════════════
+             MANUAL PROXY TAB  (android_device / ios_device)
+        ══════════════════════════════════════════════ -->
+        <template v-if="(deviceSetupType === 'android_device' || deviceSetupType === 'ios_device') && activeTab === 'manual'">
 
-          <div class="progress-steps">
-            <div v-for="step in currentSetupProgress.steps" :key="step.id"
-                 class="progress-step" :class="step.status">
-              <div class="step-icon">
-                <svg v-if="step.status === 'loading'" class="spinning" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
-                <svg v-else-if="step.status === 'success'" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--setup-success)" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>
-                <svg v-else-if="step.status === 'error'" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--setup-error)" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                <svg v-else-if="step.status === 'skip'" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--border)" stroke-width="2" stroke-linecap="round"><polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/></svg>
-                <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--border)" stroke-width="2"><circle cx="12" cy="12" r="4"/></svg>
-              </div>
-              <span class="step-label">{{ step.label }}</span>
-            </div>
-          </div>
-
-          <div v-if="currentSetupProgress.error" class="alert error" style="margin-top:14px">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-            {{ currentSetupProgress.error }}
-          </div>
-          <div v-if="allStepsDone(currentSetupProgress.steps)" class="alert success" style="margin-top:14px">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="flex-shrink:0;margin-top:1px"><polyline points="20 6 9 17 4 12"/></svg>
-            <span v-if="deviceSetupType === 'ios_simulator'">
-              Certificate installed. Make sure macOS System Settings → Network → Proxies is set to
-              <strong>{{ proxyIP }}:{{ proxyPort }}</strong> to route traffic.
-            </span>
-            <span v-else>Certificate installed and proxy configured. Traffic from this device will now be intercepted.</span>
-          </div>
-        </template>
-
-        <!-- Revert progress pane -->
-        <template v-if="activePane === 'revert'">
-          <div class="progress-header">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--setup-error)" stroke-width="1.8" style="flex-shrink:0">
-              <polyline points="1 4 1 10 7 10"/>
-              <path d="M3.51 15a9 9 0 1 0 .49-4.95"/>
-            </svg>
-            <div>
-              <div class="progress-title">
-                {{ allStepsDone(currentRevertProgress.steps) ? 'Revert Complete' : hasError(currentRevertProgress.steps) ? 'Revert Failed' : 'Reverting…' }}
-              </div>
-              <div class="progress-sub">{{ currentProgressLabel }}</div>
-            </div>
-          </div>
-
-          <div class="progress-steps">
-            <div v-for="step in currentRevertProgress.steps" :key="step.id"
-                 class="progress-step" :class="step.status">
-              <div class="step-icon">
-                <svg v-if="step.status === 'loading'" class="spinning" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
-                <svg v-else-if="step.status === 'success'" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--setup-success)" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>
-                <svg v-else-if="step.status === 'error'" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--setup-error)" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--border)" stroke-width="2"><circle cx="12" cy="12" r="4"/></svg>
-              </div>
-              <span class="step-label">{{ step.label }}</span>
-            </div>
-          </div>
-
-          <div v-if="currentRevertProgress.error" class="alert error" style="margin-top:14px">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-            {{ currentRevertProgress.error }}
-          </div>
-          <div v-if="allStepsDone(currentRevertProgress.steps)" class="alert success" style="margin-top:14px">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="flex-shrink:0;margin-top:1px"><polyline points="20 6 9 17 4 12"/></svg>
-            <span v-if="deviceSetupType === 'ios_simulator'">Certificate removed from simulator trust store.</span>
-            <span v-else>Proxy settings and certificate removed from device.</span>
-          </div>
-        </template>
-
-      </div>
-
-      <!-- ══════════════════════════════════════════════
-           MANUAL PROXY TAB  (android_device / ios_device)
-      ══════════════════════════════════════════════ -->
-      <div v-if="(deviceSetupType === 'android_device' || deviceSetupType === 'ios_device') && activeTab === 'manual'"
-           class="modal-body">
-
-        <div v-if="deviceSetupType === 'android_device'">
-          <ol class="instruction-list">
+          <ol v-if="deviceSetupType === 'android_device'" class="howto">
             <li>Ensure your phone and computer are on the <strong>same Wi-Fi network</strong>.</li>
             <li>Go to <strong>Settings › Wi-Fi</strong>, tap the gear next to your network, set <strong>Proxy</strong> to <strong>Manual</strong>.</li>
             <li>
               Enter your proxy details:
-              <div class="info-box">
-                <div class="info-row"><span class="info-label">Hostname</span><code class="info-val copyable" :class="{ copied: copiedInfo === 'and_dev_ip' }" @click="copyInfo(proxyIP, 'and_dev_ip')">{{ proxyIP }}</code></div>
-                <div class="info-row"><span class="info-label">Port</span><code class="info-val copyable" :class="{ copied: copiedInfo === 'and_dev_port' }" @click="copyInfo(proxyPort, 'and_dev_port')">{{ proxyPort }}</code></div>
+              <div class="form-group ds-kv">
+                <div v-for="r in [{ l: 'Hostname', v: proxyIP, k: 'and_dev_ip' }, { l: 'Port', v: proxyPort, k: 'and_dev_port' }]" :key="r.k" class="form-row">
+                  <span class="form-label">{{ r.l }}</span>
+                  <button class="ds-copy-val" :class="{ copied: copiedInfo === r.k }" @click="copyInfo(r.v, r.k)" title="Click to copy">
+                    <span>{{ r.v }}</span>
+                    <Check v-if="copiedInfo === r.k" :size="12" :stroke-width="2.5" />
+                    <Copy v-else :size="12" />
+                  </button>
+                </div>
               </div>
             </li>
-            <li>Open the browser on your phone and navigate to <code class="ic">{{ mitmCertUrl }}</code> or scan the QR code as a shortcut — tap the <strong>Android</strong> button to download the certificate.
-              <div class="info-box" style="align-items:center;gap:12px">
-                <canvas ref="mitmQrCanvas" style="border-radius:6px;flex-shrink:0" />
+            <li>
+              Open the browser on your phone and navigate to <code class="ic">{{ mitmCertUrl }}</code> or scan the QR code as a shortcut — tap the <strong>Android</strong> button to download the certificate.
+              <div class="ds-qr-inline">
+                <div class="ds-qr-card"><canvas ref="mitmQrCanvas" /></div>
+                <span class="ds-qr-caption">Scan to open <code class="ic">{{ mitmCertUrl }}</code></span>
               </div>
             </li>
             <li>Go to <strong>Settings › Security › Encryption &amp; Credentials › Install a certificate › CA Certificate</strong> and install the downloaded file.</li>
           </ol>
-        </div>
 
-        <div v-if="deviceSetupType === 'ios_device'">
-          <ol class="instruction-list">
-            <li>Ensure your iPhone and computer are on the <strong>same Wi-Fi network</strong>.</li>
-            <li>Go to <strong>Settings › Wi-Fi › (i) › Configure Proxy › Manual</strong>.</li>
-            <li>
-              Enter your proxy details:
-              <div class="info-box">
-                <div class="info-row"><span class="info-label">Server</span><code class="info-val copyable" :class="{ copied: copiedInfo === 'ios_dev_ip' }" @click="copyInfo(proxyIP, 'ios_dev_ip')">{{ proxyIP }}</code></div>
-                <div class="info-row"><span class="info-label">Port</span><code class="info-val copyable" :class="{ copied: copiedInfo === 'ios_dev_port' }" @click="copyInfo(proxyPort, 'ios_dev_port')">{{ proxyPort }}</code></div>
-              </div>
-            </li>
-            <li>Open Safari on your iPhone and go to <code class="ic">{{ mitmCertUrl }}</code> or scan the QR code as a shortcut — tap the <strong>iOS</strong> button to download the profile.
-              <div class="info-box" style="align-items:center;gap:12px">
-                <canvas ref="iosMitmQrCanvas" style="border-radius:6px;flex-shrink:0" />
-              </div>
-            </li>
-            <li>Go to <strong>Settings › General › VPN &amp; Device Management</strong> and install the downloaded profile.</li>
-            <li><strong>Crucial:</strong> <strong>Settings › General › About › Certificate Trust Settings</strong> — toggle mitmproxy <strong>ON</strong>.</li>
-          </ol>
-          <div class="alert warning" style="margin-top:14px">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-            Skipping Step 6 causes SSL errors on all HTTPS traffic — the cert must be explicitly trusted after installing.
-          </div>
-        </div>
-
-      </div>
-
-      <!-- ══════════════════════════════════════════════
-           VPN MODE TAB  (physical devices + toolbar shortcut)
-      ══════════════════════════════════════════════ -->
-      <div v-if="isVpnVisible" class="modal-body wg-body">
-
-        <div class="wg-toggle-row">
-          <div class="wg-toggle-info">
-            <span class="wg-toggle-title">WireGuard VPN Mode</span>
-            <span class="wg-toggle-sub">Intercept traffic without manual proxy setup</span>
-          </div>
-          <button class="wg-toggle-btn" :class="{ active: wgEnabled, loading: wgStatus === 'starting' }"
-          :disabled="wgStatus === 'starting'" @click="onWgToggle">
-            <span class="wg-toggle-track">
-              <span class="wg-toggle-thumb" />
-            </span>
-            <span class="wg-toggle-label">{{ wgEnabled ? 'On' : 'Off' }}</span>
-          </button>
-        </div>
-
-        <div v-if="!wgEnabled" class="wg-port-row">
-          <label class="wg-port-label">WireGuard Port</label>
-          <input class="wg-port-input" type="number" v-model.number="localPort"
-                 min="1024" max="65535" placeholder="51820"
-                 @change="wgPort.value = localPort" />
-        </div>
-
-        <div v-if="wgError" class="alert error">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px">
-            <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
-          </svg>
-          {{ wgError }}
-        </div>
-
-        <div v-if="wgStatus === 'starting'" class="wg-starting">
-          <svg class="spinning" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round">
-            <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
-          </svg>
-          <span>Starting WireGuard…</span>
-        </div>
-
-        <template v-if="wgEnabled && wgStatus === 'ready' && wgClientConf">
-          <div class="wg-qr-section">
-            <canvas ref="qrCanvas" class="wg-qr-canvas" />
-            <div class="wg-qr-hint">Scan with the WireGuard app to connect</div>
-          </div>
-
-          <div class="wg-conf-header">
-            <span>wireguard.conf</span>
-            <button class="copy-btn" :class="{ copied: wgCopied }" @click="copyWgConf">
-              <svg v-if="!wgCopied" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                <rect x="9" y="9" width="13" height="13" rx="2"/>
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-              </svg>
-              <svg v-else width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--setup-success)" stroke-width="2.5" stroke-linecap="round">
-                <polyline points="20 6 9 17 4 12"/>
-              </svg>
-              {{ wgCopied ? 'Copied!' : 'Copy' }}
-            </button>
-          </div>
-          <pre class="wg-conf-pre">{{ wgClientConf }}</pre>
-
-          <ol class="instruction-list" style="margin-top:16px">
-            <li>Install the <strong>WireGuard</strong> app on your device.</li>
-            <li>Tap <strong>+</strong> → <strong>Create from QR code</strong> and scan above, <em>or</em> import the config file.</li>
-            <li>Activate the tunnel — all traffic will route through this proxy.</li>
-            <li>With the tunnel active, open a browser on the device and go to <code class="ic">http://mitm.it</code> to download the CA certificate needed to decrypt HTTPS traffic.</li>
-            <li>
-              Install the certificate:
-              <ul class="instruction-sublist">
-                <li><strong>Android</strong> — tap the <strong>Android</strong> button on mitm.it, then go to <strong>Settings › Security › Encryption &amp; Credentials › Install a certificate › CA Certificate</strong> and install the downloaded file.</li>
-                <li><strong>iOS</strong> — tap the <strong>iOS</strong> button on mitm.it to download the profile, install it via <strong>Settings › General › VPN &amp; Device Management</strong>, then enable it under <strong>Settings › General › About › Certificate Trust Settings</strong>.</li>
-              </ul>
-            </li>
-          </ol>
-
-          <div class="alert warning" style="margin-top:14px">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-            The certificate must be installed <strong>and</strong> trusted (on iOS) for HTTPS traffic to be decrypted — without it, secure sites will fail to load while VPN Mode is active.
-          </div>
+          <template v-if="deviceSetupType === 'ios_device'">
+            <ol class="howto">
+              <li>Ensure your iPhone and computer are on the <strong>same Wi-Fi network</strong>.</li>
+              <li>Go to <strong>Settings › Wi-Fi › (i) › Configure Proxy › Manual</strong>.</li>
+              <li>
+                Enter your proxy details:
+                <div class="form-group ds-kv">
+                  <div v-for="r in [{ l: 'Server', v: proxyIP, k: 'ios_dev_ip' }, { l: 'Port', v: proxyPort, k: 'ios_dev_port' }]" :key="r.k" class="form-row">
+                    <span class="form-label">{{ r.l }}</span>
+                    <button class="ds-copy-val" :class="{ copied: copiedInfo === r.k }" @click="copyInfo(r.v, r.k)" title="Click to copy">
+                      <span>{{ r.v }}</span>
+                      <Check v-if="copiedInfo === r.k" :size="12" :stroke-width="2.5" />
+                      <Copy v-else :size="12" />
+                    </button>
+                  </div>
+                </div>
+              </li>
+              <li>
+                Open Safari on your iPhone and go to <code class="ic">{{ mitmCertUrl }}</code> or scan the QR code as a shortcut — tap the <strong>iOS</strong> button to download the profile.
+                <div class="ds-qr-inline">
+                  <div class="ds-qr-card"><canvas ref="iosMitmQrCanvas" /></div>
+                  <span class="ds-qr-caption">Scan to open <code class="ic">{{ mitmCertUrl }}</code></span>
+                </div>
+              </li>
+              <li>Go to <strong>Settings › General › VPN &amp; Device Management</strong> and install the downloaded profile.</li>
+              <li><strong>Crucial:</strong> <strong>Settings › General › About › Certificate Trust Settings</strong> — toggle mitmproxy <strong>ON</strong>.</li>
+            </ol>
+            <div class="notice warning ds-gap-top">
+              <TriangleAlert :size="14" />
+              <span>Skipping Step 6 causes SSL errors on all HTTPS traffic — the cert must be explicitly trusted after installing.</span>
+            </div>
+          </template>
         </template>
 
-        <div class="alert info" style="margin-top:16px">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px">
-            <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
-          </svg>
-          <span>VPN Mode intercepts <strong>all</strong> device traffic — no manual proxy configuration needed per app. You'll still need to install the CA certificate from <code class="ic">http://mitm.it</code> to inspect HTTPS traffic.</span>
-        </div>
-
-      </div>
-
-      <!-- ══════════════════════════════════════════════
-           APP CONFIG TAB
-      ══════════════════════════════════════════════ -->
-      <div v-if="deviceSetupType === 'android_emulator' && activeTab === 'config'"
-           class="modal-body config-body">
-
-        <p class="config-intro">
-          By default Android apps only trust <strong>system</strong> CA certificates and will reject
-          your proxy's certificate with an SSL error. Add these two files to your project to allow
-          interception in debug builds — release builds are unaffected.
-        </p>
-
-        <!-- Block 1 -->
-        <div class="code-card">
-          <div class="code-card-header">
-            <div class="step-num">1</div>
-            <div class="code-card-meta">
-              <div class="code-card-title">Create <code class="filepath">res/xml/network_security_config.xml</code></div>
-              <div class="code-card-sub">Instructs the app to trust user-installed CAs in debug builds.</div>
-            </div>
-            <button class="copy-btn" :class="{ copied: copiedKey === 'nsc' }"
-                    @click="copyToClipboard(networkSecurityConfig, 'nsc')">
-              <svg v-if="copiedKey !== 'nsc'" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                <rect x="9" y="9" width="13" height="13" rx="2"/>
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-              </svg>
-              <svg v-else width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--setup-success)" stroke-width="2.5" stroke-linecap="round">
-                <polyline points="20 6 9 17 4 12"/>
-              </svg>
-              {{ copiedKey === 'nsc' ? 'Copied!' : 'Copy' }}
-            </button>
-          </div>
-          <div class="code-scroll">
-            <pre class="code-pre"><code v-html="nscHighlighted"/></pre>
-          </div>
-        </div>
-
-        <!-- Block 2 -->
-        <div class="code-card">
-          <div class="code-card-header">
-            <div class="step-num">2</div>
-            <div class="code-card-meta">
-              <div class="code-card-title">Update <code class="filepath">AndroidManifest.xml</code></div>
-              <div class="code-card-sub">Reference the config file and allow cleartext HTTP traffic.</div>
-            </div>
-            <button class="copy-btn" :class="{ copied: copiedKey === 'manifest' }"
-                    @click="copyToClipboard(androidManifest, 'manifest')">
-              <svg v-if="copiedKey !== 'manifest'" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                <rect x="9" y="9" width="13" height="13" rx="2"/>
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-              </svg>
-              <svg v-else width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--setup-success)" stroke-width="2.5" stroke-linecap="round">
-                <polyline points="20 6 9 17 4 12"/>
-              </svg>
-              {{ copiedKey === 'manifest' ? 'Copied!' : 'Copy' }}
-            </button>
-          </div>
-          <div class="code-scroll">
-            <pre class="code-pre"><code v-html="manifestHighlighted"/></pre>
-          </div>
-        </div>
-
-        <!-- Notes -->
-        <div class="note-card">
-          <div class="note-label">React Native / Flutter / Expo</div>
-          <p>Place <code class="ic">network_security_config.xml</code> in <code class="ic">android/app/src/main/res/xml/</code> and edit <code class="ic">android/app/src/main/AndroidManifest.xml</code>.</p>
-        </div>
-        <div class="note-card" style="margin-top:8px">
-          <div class="note-label">API 24+ note</div>
-          <p><code class="ic">android:usesCleartextTraffic</code> only affects plain HTTP. The <code class="ic">&lt;network-security-config&gt;</code> handles HTTPS certificate trust. Both attributes are needed for full interception.</p>
-        </div>
-
-      </div>
-
-      <!-- ══════════════════════════════════════════════
-           MANUAL TAB  (android_emulator + ios_simulator)
-      ══════════════════════════════════════════════ -->
-      <div v-if="(deviceSetupType === 'android_emulator' || deviceSetupType === 'ios_simulator') && activeTab === 'manual'"
-           class="modal-body">
-
-        <!-- iOS Simulator manual instructions -->
-        <template v-if="deviceSetupType === 'ios_simulator'">
-          <p class="hint" style="margin-bottom:14px">iOS Simulators share the Mac's network connection. Follow these steps to set up manually.</p>
-
-          <ol class="instruction-list">
-            <li>
-              Go to <strong>System Settings → Network → (your interface) → Details → Proxies</strong> and enable <strong>Web Proxy (HTTP)</strong> and <strong>Secure Web Proxy (HTTPS)</strong>:
-              <div class="info-box">
-                <div class="info-row"><span class="info-label">Server</span><code class="info-val copyable" :class="{ copied: copiedInfo === 'sim_ip' }" @click="copyInfo(proxyIP, 'sim_ip')">{{ proxyIP }}</code></div>
-                <div class="info-row"><span class="info-label">Port</span><code class="info-val copyable" :class="{ copied: copiedInfo === 'sim_port' }" @click="copyInfo(proxyPort, 'sim_port')">{{ proxyPort }}</code></div>
-              </div>
-            </li>
-            <li>Open Safari and go to <code class="ic">{{ mitmCertUrl }}</code> — tap the <strong>iOS</strong> button to download the profile.</li>
-            <li>Go to <strong>Settings → General → VPN &amp; Device Management</strong> and install the downloaded profile.</li>
-            <li>
-              <strong>Crucial:</strong> Go to <strong>Settings → General → About → Certificate Trust Settings</strong> and toggle the mitmproxy certificate <strong>ON</strong>.
-            </li>
-          </ol>
-
-          <div class="alert warning" style="margin-top:14px">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-            Skipping Step 5 causes SSL errors on all HTTPS traffic — the cert must be explicitly trusted.
-          </div>
-        </template>
-
-        <!-- Android Emulator manual instructions -->
-        <template v-if="deviceSetupType === 'android_emulator'">
-          <p class="hint" style="margin-bottom:14px">Use these steps if the automated setup doesn't work, or if you prefer to configure things manually.</p>
-
-          <ol class="instruction-list">
-            <li>
-              In the emulator, go to <strong>Settings → Network &amp; Internet → Internet</strong>, long-press your Wi-Fi network and choose <strong>Modify network → Advanced options</strong>. Set <strong>Proxy</strong> to <strong>Manual</strong>:
-              <div class="info-box">
-                <div class="info-row"><span class="info-label">Hostname</span><code class="info-val copyable" :class="{ copied: copiedInfo === 'emu_ip' }" @click="copyInfo('10.0.2.2', 'emu_ip')">10.0.2.2</code></div>
-                <div class="info-row"><span class="info-label">Port</span><code class="info-val copyable" :class="{ copied: copiedInfo === 'emu_port' }" @click="copyInfo(proxyPort, 'emu_port')">{{ proxyPort }}</code></div>
-              </div>
-              <em style="font-size:11px;color:var(--fg-placeholder);">The special address <code class="ic">10.0.2.2</code> routes from the emulator to your Mac's localhost.</em>
-            </li>
-            <li>
-              Open the emulator browser and go to <code class="ic">{{ mitmCertUrl }}</code>, then tap the Android certificate download.
-              <div style="margin-top:10px">
-                <strong>Or</strong> skip the browser entirely — push the certificate straight to the device's Downloads folder:
-              </div>
-              <div class="info-box" style="align-items:center">
-                <select v-if="filteredAdbDevices.length > 1" v-model="pushTargetSerial" class="info-val"
-                        style="cursor:pointer;background:transparent;border:none;font:inherit">
-                  <option v-for="d in filteredAdbDevices" :key="d.serial" :value="d.serial">{{ d.model }} ({{ d.serial }})</option>
-                </select>
-                <span v-else-if="filteredAdbDevices.length === 1" class="info-val">{{ filteredAdbDevices[0].model }}</span>
-                <span v-else class="info-val" style="color:var(--fg-placeholder)">No emulator detected</span>
-                <button class="pill install" :disabled="!pushTargetSerial || certPushStatus[pushTargetSerial]?.state === 'pushing'"
-                        @click="pushCertToDownloads(pushTargetSerial)">
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                    <polyline points="7 10 12 15 17 10"/>
-                    <line x1="12" y1="15" x2="12" y2="3"/>
-                  </svg>
-                  {{ pushTargetSerial && certPushStatus[pushTargetSerial]?.state === 'pushing' ? 'Pushing…' : 'Push to Downloads' }}
-                </button>
-              </div>
-              <em v-if="pushTargetSerial && certPushStatus[pushTargetSerial]?.state === 'success'" style="font-size:11px;color:var(--setup-success);display:block;margin-top:4px">
-                Pushed to {{ certPushStatus[pushTargetSerial].path }} — open Files/Downloads on the device and tap it to install.
-              </em>
-              <div v-else-if="pushTargetSerial && certPushStatus[pushTargetSerial]?.state === 'error'" class="alert error" style="margin-top:8px;flex-direction:column;align-items:stretch;gap:6px">
-                <div style="display:flex;gap:6px;align-items:flex-start">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-                  <span>{{ certPushStatus[pushTargetSerial].error }}</span>
+        <!-- ══════════════════════════════════════════════
+             VPN MODE  (physical devices + toolbar shortcut)
+        ══════════════════════════════════════════════ -->
+        <template v-if="isVpnVisible">
+          <section class="form-section">
+            <div class="form-group">
+              <div class="form-row ds-tall">
+                <span class="form-label">
+                  WireGuard VPN Mode
+                  <span class="form-label-sub">Intercept traffic without manual proxy setup</span>
+                </span>
+                <div class="form-control">
+                  <LoaderCircle v-if="wgStatus === 'starting'" :size="14" class="spinning ds-accent" />
+                  <button class="switch ds-switch-btn" :class="{ on: wgEnabled }" :disabled="wgStatus === 'starting'"
+                          :aria-pressed="wgEnabled" :title="wgEnabled ? 'Turn VPN Mode off' : 'Turn VPN Mode on'"
+                          @click="onWgToggle" />
                 </div>
               </div>
-              <pre v-if="pushTargetSerial && certPushStatus[pushTargetSerial]?.logs?.length && (certPushStatus[pushTargetSerial].state === 'pushing' || certPushStatus[pushTargetSerial].state === 'error')"
-                   class="code-pre" style="margin-top:8px;max-height:140px;overflow-y:auto;font-size:10.5px;line-height:1.5">{{ certPushStatus[pushTargetSerial].logs.join('\n') }}</pre>
-            </li>
-            <li>Go to <strong>Settings → Security → Encryption &amp; Credentials → Install a certificate → CA Certificate</strong> and install the downloaded file.</li>
-            <li>For app-level interception (HTTPS in your own apps), also check the <strong>App Config</strong> tab.</li>
-          </ol>
-        </template>
-
-      </div>
-
-      <!-- ══════════════════════════════════════════════
-           BROWSER TABS
-      ══════════════════════════════════════════════ -->
-      <div v-if="deviceSetupType === 'browser'" class="tab-bar">
-        <button class="tab-btn" :class="{ active: activeTab === 'chrome' }" @click="activeTab = 'chrome'">Chrome</button>
-        <button class="tab-btn" :class="{ active: activeTab === 'firefox' }" @click="activeTab = 'firefox'">Firefox</button>
-        <button class="tab-btn" :class="{ active: activeTab === 'safari' }" @click="activeTab = 'safari'">Safari</button>
-        <button class="tab-btn" :class="{ active: activeTab === 'curl' }" @click="activeTab = 'curl'">curl / CLI</button>
-      </div>
-
-      <div v-if="deviceSetupType === 'browser'" class="modal-body">
-
-        <!-- Chrome -->
-        <template v-if="activeTab === 'chrome'">
-          <p class="hint" style="margin-bottom:14px">Chrome uses the system proxy settings. Configure your OS proxy to point to OpenProxy, then Chrome will use it automatically.</p>
-          <ol class="instruction-list">
-            <li>
-              Set your <strong>system proxy</strong> (macOS: System Settings → Network → Details → Proxies; Windows: Settings → Network → Proxy) to:
-              <div class="info-box">
-                <div class="info-row"><span class="info-label">Server</span><code class="info-val copyable" :class="{ copied: copiedInfo === 'br_ip' }" @click="copyInfo(proxyIP, 'br_ip')">{{ proxyIP }}</code></div>
-                <div class="info-row"><span class="info-label">Port</span><code class="info-val copyable" :class="{ copied: copiedInfo === 'br_port' }" @click="copyInfo(proxyPort, 'br_port')">{{ proxyPort }}</code></div>
+              <div v-if="!wgEnabled" class="form-row">
+                <span class="form-label">WireGuard Port</span>
+                <div class="form-control">
+                  <input class="input mono ds-port" type="number" v-model.number="localPort"
+                         min="1024" max="65535" placeholder="51820"
+                         @change="wgPort.value = localPort" />
+                </div>
               </div>
-            </li>
-            <li>Open Chrome and navigate to <code class="ic">http://mitm.it</code>.</li>
-            <li>Download and install the certificate for your OS.</li>
-            <li>On <strong>macOS</strong>: open Keychain Access, find <strong>mitmproxy</strong>, double-click it and set trust to <strong>Always Trust</strong>.</li>
-            <li>On <strong>Windows</strong>: double-click the downloaded <code class="ic">.p12</code> file and add it to <strong>Trusted Root Certification Authorities</strong>.</li>
-          </ol>
-          <div class="alert info" style="margin-top:14px">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-            <span>To bypass the proxy for specific addresses, add them to the <strong>Bypass Proxy</strong> list in your OS network settings.</span>
+            </div>
+          </section>
+
+          <div v-if="wgError" class="notice danger ds-gap-top">
+            <CircleAlert :size="14" />
+            <span>{{ wgError }}</span>
+          </div>
+
+          <div v-if="wgStatus === 'starting'" class="ds-starting">
+            <LoaderCircle :size="16" :stroke-width="2.2" class="spinning" />
+            <span>Starting WireGuard…</span>
+          </div>
+
+          <template v-if="wgEnabled && wgStatus === 'ready' && wgClientConf">
+            <div class="ds-qr-hero">
+              <div class="ds-qr-card lg"><canvas ref="qrCanvas" class="wg-qr-canvas" /></div>
+              <span class="ds-qr-caption">Scan with the WireGuard app to connect</span>
+            </div>
+
+            <section class="form-section">
+              <div class="ds-section-head">
+                <h3 class="form-section-title mono">wireguard.conf</h3>
+                <button class="btn sm" :class="{ 'ds-copied': wgCopied }" @click="copyWgConf">
+                  <Check v-if="wgCopied" :size="12" :stroke-width="2.5" />
+                  <Copy v-else :size="12" />
+                  {{ wgCopied ? 'Copied!' : 'Copy' }}
+                </button>
+              </div>
+              <pre class="code-block ds-conf">{{ wgClientConf }}</pre>
+            </section>
+
+            <section class="form-section">
+              <h3 class="form-section-title">Connect your device</h3>
+              <ol class="howto">
+                <li>Install the <strong>WireGuard</strong> app on your device.</li>
+                <li>Tap <strong>+</strong> → <strong>Create from QR code</strong> and scan above, <em>or</em> import the config file.</li>
+                <li>Activate the tunnel — all traffic will route through this proxy.</li>
+                <li>With the tunnel active, open a browser on the device and go to <code class="ic">http://mitm.it</code> to download the CA certificate needed to decrypt HTTPS traffic.</li>
+                <li>
+                  Install the certificate:
+                  <ul class="howto-sub">
+                    <li><strong>Android</strong> — tap the <strong>Android</strong> button on mitm.it, then go to <strong>Settings › Security › Encryption &amp; Credentials › Install a certificate › CA Certificate</strong> and install the downloaded file.</li>
+                    <li><strong>iOS</strong> — tap the <strong>iOS</strong> button on mitm.it to download the profile, install it via <strong>Settings › General › VPN &amp; Device Management</strong>, then enable it under <strong>Settings › General › About › Certificate Trust Settings</strong>.</li>
+                  </ul>
+                </li>
+              </ol>
+            </section>
+
+            <div class="notice warning ds-gap-top">
+              <TriangleAlert :size="14" />
+              <span>The certificate must be installed <strong>and</strong> trusted (on iOS) for HTTPS traffic to be decrypted — without it, secure sites will fail to load while VPN Mode is active.</span>
+            </div>
+          </template>
+
+          <div class="notice ds-gap-top">
+            <Info :size="14" />
+            <span>VPN Mode intercepts <strong>all</strong> device traffic — no manual proxy configuration needed per app. You'll still need to install the CA certificate from <code class="ic">http://mitm.it</code> to inspect HTTPS traffic.</span>
           </div>
         </template>
 
-        <!-- Firefox -->
-        <template v-if="activeTab === 'firefox'">
-          <p class="hint" style="margin-bottom:14px">Firefox has its own independent proxy settings and certificate store — OS settings don't apply.</p>
-          <ol class="instruction-list">
-            <li>Open <strong>Settings → General → Network Settings → Settings…</strong> (or type <code class="ic">about:preferences#general</code> in the address bar).</li>
-            <li>Select <strong>Manual proxy configuration</strong> and enter:
-              <div class="info-box">
-                <div class="info-row"><span class="info-label">HTTP Proxy</span><code class="info-val copyable" :class="{ copied: copiedInfo === 'ff_ip' }" @click="copyInfo(proxyIP, 'ff_ip')">{{ proxyIP }}</code></div>
-                <div class="info-row"><span class="info-label">Port</span><code class="info-val copyable" :class="{ copied: copiedInfo === 'ff_port' }" @click="copyInfo(proxyPort, 'ff_port')">{{ proxyPort }}</code></div>
-              </div>
-              Check <strong>Also use this proxy for HTTPS</strong>.
-            </li>
-            <li>Navigate to <code class="ic">http://mitm.it</code> and download the Firefox/generic certificate.</li>
-            <li>Go to <strong>Settings → Privacy &amp; Security → Certificates → View Certificates → Authorities → Import</strong> and import the downloaded <code class="ic">.pem</code> file.</li>
-            <li>Check <strong>Trust this CA to identify websites</strong> and confirm.</li>
-          </ol>
-          <div class="alert warning" style="margin-top:14px">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-            Firefox requires its own separate certificate import — installing it in the OS keychain is not enough.
-          </div>
-        </template>
+        <!-- ══════════════════════════════════════════════
+             APP CONFIG TAB
+        ══════════════════════════════════════════════ -->
+        <template v-if="deviceSetupType === 'android_emulator' && activeTab === 'config'">
+          <p class="ds-intro">
+            By default Android apps only trust <strong>system</strong> CA certificates and will reject
+            your proxy's certificate with an SSL error. Add these two files to your project to allow
+            interception in debug builds — release builds are unaffected.
+          </p>
 
-        <!-- Safari -->
-        <template v-if="activeTab === 'safari'">
-          <p class="hint" style="margin-bottom:14px">Safari uses macOS system proxy and certificate settings.</p>
-          <ol class="instruction-list">
-            <li>Open <strong>System Settings → Network → (your interface) → Details → Proxies</strong>. Enable <strong>Web Proxy (HTTP)</strong> and <strong>Secure Web Proxy (HTTPS)</strong>:
-              <div class="info-box">
-                <div class="info-row"><span class="info-label">Server</span><code class="info-val copyable" :class="{ copied: copiedInfo === 'saf_ip' }" @click="copyInfo(proxyIP, 'saf_ip')">{{ proxyIP }}</code></div>
-                <div class="info-row"><span class="info-label">Port</span><code class="info-val copyable" :class="{ copied: copiedInfo === 'saf_port' }" @click="copyInfo(proxyPort, 'saf_port')">{{ proxyPort }}</code></div>
+          <section v-for="blk in [
+                     { n: 1, key: 'nsc', verb: 'Create', file: 'res/xml/network_security_config.xml', sub: 'Instructs the app to trust user-installed CAs in debug builds.', raw: networkSecurityConfig, html: nscHighlighted },
+                     { n: 2, key: 'manifest', verb: 'Update', file: 'AndroidManifest.xml', sub: 'Reference the config file and allow cleartext HTTP traffic.', raw: androidManifest, html: manifestHighlighted },
+                   ]" :key="blk.key" class="form-section">
+            <div class="ds-code-head">
+              <span class="ds-step-num accent">{{ blk.n }}</span>
+              <div class="ds-device-text">
+                <span class="ds-code-title">{{ blk.verb }} <code class="ic">{{ blk.file }}</code></span>
+                <span class="ds-code-sub">{{ blk.sub }}</span>
               </div>
-            </li>
-            <li>Open Safari and navigate to <code class="ic">http://mitm.it</code>.</li>
-            <li>Download the macOS certificate and open it — Keychain Access will open automatically.</li>
-            <li>Find <strong>mitmproxy</strong> in Keychain Access, double-click it, expand <strong>Trust</strong>, and set <strong>Always Trust</strong>.</li>
-          </ol>
-        </template>
-
-        <!-- curl / CLI -->
-        <template v-if="activeTab === 'curl'">
-          <p class="hint" style="margin-bottom:14px">Use environment variables or flags to route CLI tools through OpenProxy.</p>
-          <div class="code-card" style="margin-bottom:14px">
-            <div class="code-card-header">
-              <div class="code-card-meta">
-                <div class="code-card-title">Environment variables (shell / CI)</div>
-                <div class="code-card-sub">Works for curl, wget, pip, npm, and most HTTP clients.</div>
-              </div>
-              <button class="copy-btn" :class="{ copied: copiedKey === 'env' }"
-                      @click="copyToClipboard(`export http_proxy=http://${proxyIP}:${proxyPort}\nexport https_proxy=http://${proxyIP}:${proxyPort}`, 'env')">
-                <svg v-if="copiedKey !== 'env'" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                <svg v-else width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--setup-success)" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>
-                {{ copiedKey === 'env' ? 'Copied!' : 'Copy' }}
+              <button class="btn sm" :class="{ 'ds-copied': copiedKey === blk.key }" @click="copyToClipboard(blk.raw, blk.key)">
+                <Check v-if="copiedKey === blk.key" :size="12" :stroke-width="2.5" />
+                <Copy v-else :size="12" />
+                {{ copiedKey === blk.key ? 'Copied!' : 'Copy' }}
               </button>
             </div>
-            <div class="code-scroll">
-              <pre class="code-pre">export http_proxy=http://{{ proxyIP }}:{{ proxyPort }}
+            <pre class="code-block ds-code"><code v-html="blk.html" /></pre>
+          </section>
+
+          <section class="form-section">
+            <h3 class="form-section-title">Notes</h3>
+            <div class="form-group">
+              <div class="form-row stack">
+                <span class="ds-note-title">React Native / Flutter / Expo</span>
+                <span class="ds-note">Place <code class="ic">network_security_config.xml</code> in <code class="ic">android/app/src/main/res/xml/</code> and edit <code class="ic">android/app/src/main/AndroidManifest.xml</code>.</span>
+              </div>
+              <div class="form-row stack">
+                <span class="ds-note-title">API 24+</span>
+                <span class="ds-note"><code class="ic">android:usesCleartextTraffic</code> only affects plain HTTP. The <code class="ic">&lt;network-security-config&gt;</code> handles HTTPS certificate trust. Both attributes are needed for full interception.</span>
+              </div>
+            </div>
+          </section>
+        </template>
+
+        <!-- ══════════════════════════════════════════════
+             MANUAL TAB  (android_emulator + ios_simulator)
+        ══════════════════════════════════════════════ -->
+        <template v-if="(deviceSetupType === 'android_emulator' || deviceSetupType === 'ios_simulator') && activeTab === 'manual'">
+
+          <!-- iOS Simulator manual instructions -->
+          <template v-if="deviceSetupType === 'ios_simulator'">
+            <p class="ds-intro">iOS Simulators share the Mac's network connection. Follow these steps to set up manually.</p>
+            <ol class="howto">
+              <li>
+                Go to <strong>System Settings → Network → (your interface) → Details → Proxies</strong> and enable <strong>Web Proxy (HTTP)</strong> and <strong>Secure Web Proxy (HTTPS)</strong>:
+                <div class="form-group ds-kv">
+                  <div v-for="r in [{ l: 'Server', v: proxyIP, k: 'sim_ip' }, { l: 'Port', v: proxyPort, k: 'sim_port' }]" :key="r.k" class="form-row">
+                    <span class="form-label">{{ r.l }}</span>
+                    <button class="ds-copy-val" :class="{ copied: copiedInfo === r.k }" @click="copyInfo(r.v, r.k)" title="Click to copy">
+                      <span>{{ r.v }}</span>
+                      <Check v-if="copiedInfo === r.k" :size="12" :stroke-width="2.5" />
+                      <Copy v-else :size="12" />
+                    </button>
+                  </div>
+                </div>
+              </li>
+              <li>Open Safari and go to <code class="ic">{{ mitmCertUrl }}</code> — tap the <strong>iOS</strong> button to download the profile.</li>
+              <li>Go to <strong>Settings → General → VPN &amp; Device Management</strong> and install the downloaded profile.</li>
+              <li><strong>Crucial:</strong> Go to <strong>Settings → General → About → Certificate Trust Settings</strong> and toggle the mitmproxy certificate <strong>ON</strong>.</li>
+            </ol>
+            <div class="notice warning ds-gap-top">
+              <TriangleAlert :size="14" />
+              <span>Skipping Step 5 causes SSL errors on all HTTPS traffic — the cert must be explicitly trusted.</span>
+            </div>
+          </template>
+
+          <!-- Android Emulator manual instructions -->
+          <template v-if="deviceSetupType === 'android_emulator'">
+            <p class="ds-intro">Use these steps if the automated setup doesn't work, or if you prefer to configure things manually.</p>
+            <ol class="howto">
+              <li>
+                In the emulator, go to <strong>Settings → Network &amp; Internet → Internet</strong>, long-press your Wi-Fi network and choose <strong>Modify network → Advanced options</strong>. Set <strong>Proxy</strong> to <strong>Manual</strong>:
+                <div class="form-group ds-kv">
+                  <div v-for="r in [{ l: 'Hostname', v: '10.0.2.2', k: 'emu_ip' }, { l: 'Port', v: proxyPort, k: 'emu_port' }]" :key="r.k" class="form-row">
+                    <span class="form-label">{{ r.l }}</span>
+                    <button class="ds-copy-val" :class="{ copied: copiedInfo === r.k }" @click="copyInfo(r.v, r.k)" title="Click to copy">
+                      <span>{{ r.v }}</span>
+                      <Check v-if="copiedInfo === r.k" :size="12" :stroke-width="2.5" />
+                      <Copy v-else :size="12" />
+                    </button>
+                  </div>
+                </div>
+                <span class="ds-fine">The special address <code class="ic">10.0.2.2</code> routes from the emulator to your Mac's localhost.</span>
+              </li>
+              <li>
+                Open the emulator browser and go to <code class="ic">{{ mitmCertUrl }}</code>, then tap the Android certificate download.
+                <div class="ds-or"><strong>Or</strong> skip the browser entirely — push the certificate straight to the device's Downloads folder:</div>
+                <div class="form-group ds-kv">
+                  <div class="form-row">
+                    <span class="form-label">Emulator</span>
+                    <div class="form-control">
+                      <select v-if="filteredAdbDevices.length > 1" v-model="pushTargetSerial" class="select ds-push-select">
+                        <option v-for="d in filteredAdbDevices" :key="d.serial" :value="d.serial">{{ d.model }} ({{ d.serial }})</option>
+                      </select>
+                      <span v-else-if="filteredAdbDevices.length === 1" class="ds-push-name">{{ filteredAdbDevices[0].model }}</span>
+                      <span v-else class="ds-push-name muted">No emulator detected</span>
+                      <button class="btn sm btn-tinted" :disabled="!pushTargetSerial || certPushStatus[pushTargetSerial]?.state === 'pushing'"
+                              @click="pushCertToDownloads(pushTargetSerial)">
+                        <LoaderCircle v-if="pushTargetSerial && certPushStatus[pushTargetSerial]?.state === 'pushing'" :size="12" class="spinning" />
+                        <Download v-else :size="12" :stroke-width="2.2" />
+                        {{ pushTargetSerial && certPushStatus[pushTargetSerial]?.state === 'pushing' ? 'Pushing…' : 'Push to Downloads' }}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div v-if="pushTargetSerial && certPushStatus[pushTargetSerial]?.state === 'success'" class="notice success ds-gap-top-sm">
+                  <CircleCheck :size="14" />
+                  <span>Pushed to <code class="ic">{{ certPushStatus[pushTargetSerial].path }}</code> — open Files/Downloads on the device and tap it to install.</span>
+                </div>
+                <div v-else-if="pushTargetSerial && certPushStatus[pushTargetSerial]?.state === 'error'" class="notice danger ds-gap-top-sm">
+                  <CircleAlert :size="14" />
+                  <span>{{ certPushStatus[pushTargetSerial].error }}</span>
+                </div>
+                <pre v-if="pushTargetSerial && certPushStatus[pushTargetSerial]?.logs?.length && (certPushStatus[pushTargetSerial].state === 'pushing' || certPushStatus[pushTargetSerial].state === 'error')"
+                     class="code-block ds-log">{{ certPushStatus[pushTargetSerial].logs.join('\n') }}</pre>
+              </li>
+              <li>Go to <strong>Settings → Security → Encryption &amp; Credentials → Install a certificate → CA Certificate</strong> and install the downloaded file.</li>
+              <li>For app-level interception (HTTPS in your own apps), also check the <strong>App Config</strong> tab.</li>
+            </ol>
+          </template>
+        </template>
+
+        <!-- ══════════════════════════════════════════════
+             BROWSER
+        ══════════════════════════════════════════════ -->
+        <template v-if="deviceSetupType === 'browser'">
+
+          <!-- Chrome -->
+          <template v-if="activeTab === 'chrome'">
+            <p class="ds-intro">Chrome uses the system proxy settings. Configure your OS proxy to point to OpenProxy, then Chrome will use it automatically.</p>
+            <ol class="howto">
+              <li>
+                Set your <strong>system proxy</strong> (macOS: System Settings → Network → Details → Proxies; Windows: Settings → Network → Proxy) to:
+                <div class="form-group ds-kv">
+                  <div v-for="r in [{ l: 'Server', v: proxyIP, k: 'br_ip' }, { l: 'Port', v: proxyPort, k: 'br_port' }]" :key="r.k" class="form-row">
+                    <span class="form-label">{{ r.l }}</span>
+                    <button class="ds-copy-val" :class="{ copied: copiedInfo === r.k }" @click="copyInfo(r.v, r.k)" title="Click to copy">
+                      <span>{{ r.v }}</span>
+                      <Check v-if="copiedInfo === r.k" :size="12" :stroke-width="2.5" />
+                      <Copy v-else :size="12" />
+                    </button>
+                  </div>
+                </div>
+              </li>
+              <li>Open Chrome and navigate to <code class="ic">http://mitm.it</code>.</li>
+              <li>Download and install the certificate for your OS.</li>
+              <li>On <strong>macOS</strong>: open Keychain Access, find <strong>mitmproxy</strong>, double-click it and set trust to <strong>Always Trust</strong>.</li>
+              <li>On <strong>Windows</strong>: double-click the downloaded <code class="ic">.p12</code> file and add it to <strong>Trusted Root Certification Authorities</strong>.</li>
+            </ol>
+            <div class="notice ds-gap-top">
+              <Info :size="14" />
+              <span>To bypass the proxy for specific addresses, add them to the <strong>Bypass Proxy</strong> list in your OS network settings.</span>
+            </div>
+          </template>
+
+          <!-- Firefox -->
+          <template v-if="activeTab === 'firefox'">
+            <p class="ds-intro">Firefox has its own independent proxy settings and certificate store — OS settings don't apply.</p>
+            <ol class="howto">
+              <li>Open <strong>Settings → General → Network Settings → Settings…</strong> (or type <code class="ic">about:preferences#general</code> in the address bar).</li>
+              <li>Select <strong>Manual proxy configuration</strong> and enter:
+                <div class="form-group ds-kv">
+                  <div v-for="r in [{ l: 'HTTP Proxy', v: proxyIP, k: 'ff_ip' }, { l: 'Port', v: proxyPort, k: 'ff_port' }]" :key="r.k" class="form-row">
+                    <span class="form-label">{{ r.l }}</span>
+                    <button class="ds-copy-val" :class="{ copied: copiedInfo === r.k }" @click="copyInfo(r.v, r.k)" title="Click to copy">
+                      <span>{{ r.v }}</span>
+                      <Check v-if="copiedInfo === r.k" :size="12" :stroke-width="2.5" />
+                      <Copy v-else :size="12" />
+                    </button>
+                  </div>
+                </div>
+                Check <strong>Also use this proxy for HTTPS</strong>.
+              </li>
+              <li>Navigate to <code class="ic">http://mitm.it</code> and download the Firefox/generic certificate.</li>
+              <li>Go to <strong>Settings → Privacy &amp; Security → Certificates → View Certificates → Authorities → Import</strong> and import the downloaded <code class="ic">.pem</code> file.</li>
+              <li>Check <strong>Trust this CA to identify websites</strong> and confirm.</li>
+            </ol>
+            <div class="notice warning ds-gap-top">
+              <TriangleAlert :size="14" />
+              <span>Firefox requires its own separate certificate import — installing it in the OS keychain is not enough.</span>
+            </div>
+          </template>
+
+          <!-- Safari -->
+          <template v-if="activeTab === 'safari'">
+            <p class="ds-intro">Safari uses macOS system proxy and certificate settings.</p>
+            <ol class="howto">
+              <li>Open <strong>System Settings → Network → (your interface) → Details → Proxies</strong>. Enable <strong>Web Proxy (HTTP)</strong> and <strong>Secure Web Proxy (HTTPS)</strong>:
+                <div class="form-group ds-kv">
+                  <div v-for="r in [{ l: 'Server', v: proxyIP, k: 'saf_ip' }, { l: 'Port', v: proxyPort, k: 'saf_port' }]" :key="r.k" class="form-row">
+                    <span class="form-label">{{ r.l }}</span>
+                    <button class="ds-copy-val" :class="{ copied: copiedInfo === r.k }" @click="copyInfo(r.v, r.k)" title="Click to copy">
+                      <span>{{ r.v }}</span>
+                      <Check v-if="copiedInfo === r.k" :size="12" :stroke-width="2.5" />
+                      <Copy v-else :size="12" />
+                    </button>
+                  </div>
+                </div>
+              </li>
+              <li>Open Safari and navigate to <code class="ic">http://mitm.it</code>.</li>
+              <li>Download the macOS certificate and open it — Keychain Access will open automatically.</li>
+              <li>Find <strong>mitmproxy</strong> in Keychain Access, double-click it, expand <strong>Trust</strong>, and set <strong>Always Trust</strong>.</li>
+            </ol>
+          </template>
+
+          <!-- curl / CLI -->
+          <template v-if="activeTab === 'curl'">
+            <p class="ds-intro">Use environment variables or flags to route CLI tools through OpenProxy.</p>
+
+            <section class="form-section">
+              <div class="ds-code-head">
+                <div class="ds-device-text">
+                  <span class="ds-code-title">Environment variables (shell / CI)</span>
+                  <span class="ds-code-sub">Works for curl, wget, pip, npm, and most HTTP clients.</span>
+                </div>
+                <button class="btn sm" :class="{ 'ds-copied': copiedKey === 'env' }"
+                        @click="copyToClipboard(`export http_proxy=http://${proxyIP}:${proxyPort}\nexport https_proxy=http://${proxyIP}:${proxyPort}`, 'env')">
+                  <Check v-if="copiedKey === 'env'" :size="12" :stroke-width="2.5" />
+                  <Copy v-else :size="12" />
+                  {{ copiedKey === 'env' ? 'Copied!' : 'Copy' }}
+                </button>
+              </div>
+              <pre class="code-block ds-code">export http_proxy=http://{{ proxyIP }}:{{ proxyPort }}
 export https_proxy=http://{{ proxyIP }}:{{ proxyPort }}</pre>
-            </div>
-          </div>
-          <div class="code-card" style="margin-bottom:14px">
-            <div class="code-card-header">
-              <div class="code-card-meta">
-                <div class="code-card-title">curl — single request</div>
+            </section>
+
+            <section class="form-section">
+              <div class="ds-code-head">
+                <div class="ds-device-text">
+                  <span class="ds-code-title">curl — single request</span>
+                </div>
+                <button class="btn sm" :class="{ 'ds-copied': copiedKey === 'curl' }"
+                        @click="copyToClipboard(`curl -x http://${proxyIP}:${proxyPort} --cacert ~/.mitmproxy/mitmproxy-ca-cert.pem https://example.com`, 'curl')">
+                  <Check v-if="copiedKey === 'curl'" :size="12" :stroke-width="2.5" />
+                  <Copy v-else :size="12" />
+                  {{ copiedKey === 'curl' ? 'Copied!' : 'Copy' }}
+                </button>
               </div>
-              <button class="copy-btn" :class="{ copied: copiedKey === 'curl' }"
-                      @click="copyToClipboard(`curl -x http://${proxyIP}:${proxyPort} --cacert ~/.mitmproxy/mitmproxy-ca-cert.pem https://example.com`, 'curl')">
-                <svg v-if="copiedKey !== 'curl'" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                <svg v-else width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--setup-success)" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>
-                {{ copiedKey === 'curl' ? 'Copied!' : 'Copy' }}
-              </button>
-            </div>
-            <div class="code-scroll">
-              <pre class="code-pre">curl -x http://{{ proxyIP }}:{{ proxyPort }} \
+              <pre class="code-block ds-code">curl -x http://{{ proxyIP }}:{{ proxyPort }} \
      --cacert ~/.mitmproxy/mitmproxy-ca-cert.pem \
      https://example.com</pre>
+            </section>
+
+            <div class="notice ds-gap-top">
+              <Info :size="14" />
+              <span>The mitmproxy CA certificate is located at <code class="ic">~/.mitmproxy/mitmproxy-ca-cert.pem</code> (macOS/Linux) or <code class="ic">%USERPROFILE%\.mitmproxy\mitmproxy-ca-cert.pem</code> (Windows).</span>
             </div>
-          </div>
-          <div class="alert info" style="margin-top:4px">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-            <span>The mitmproxy CA certificate is located at <code class="ic">~/.mitmproxy/mitmproxy-ca-cert.pem</code> (macOS/Linux) or <code class="ic">%USERPROFILE%\.mitmproxy\mitmproxy-ca-cert.pem</code> (Windows).</span>
-          </div>
+          </template>
         </template>
 
       </div>
-
-      <!-- ── Footer ──────────────────────────────────── -->
-      <div class="modal-footer">
-        <button
-          v-if="(activePane === 'progress' || activePane === 'revert') && (deviceSetupType === 'android_emulator' || deviceSetupType === 'ios_simulator') && activeTab === 'devices'"
-          class="footer-btn ghost" @click="activePane = 'pick'">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-            <polyline points="15 18 9 12 15 6"/>
-          </svg>
-          Back
-        </button>
-        <button class="footer-btn" @click="showDeviceSetupModal = false">Close</button>
-      </div>
-
     </div>
-  </div>
+
+    <template #footer>
+      <button v-if="showBack" class="btn" @click="activePane = 'pick'">
+        <ChevronLeft :size="13" :stroke-width="2.4" /> Back
+      </button>
+      <span class="spacer" />
+      <button v-if="footerInstallAll" class="btn btn-primary" @click="footerInstallAll.run()">
+        <Download :size="13" :stroke-width="2.2" /> Install All ({{ footerInstallAll.count }})
+      </button>
+      <button class="btn" :class="{ 'btn-primary': !footerInstallAll }" @click="showDeviceSetupModal = false">Done</button>
+    </template>
+  </DialogShell>
 </template>
 
 <style scoped>
-.modal-overlay {
-  position: fixed; inset: 0; background: rgba(0,0,0,0.78);
-  z-index: 99999; display: flex; justify-content: center; align-items: center;
-}
-.modal-content {
-  background: var(--bg-main); border: 1px solid var(--border);
-  border-radius: 10px; box-shadow: 0 24px 64px rgba(0,0,0,0.85);
-  width: 580px; max-width: 94vw;
-  display: flex; flex-direction: column;
-  /* Let the modal grow with content but cap it so it fits small windows */
-  max-height: min(88vh, 720px);
-  overflow: hidden;
-}
+/* Layout: fixed segmented-control strip + scrolling content */
+.ds-layout { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ds-tabs { display: flex; justify-content: center; padding: 2px 20px 12px; flex-shrink: 0; }
+.ds-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 20px 16px; }
 
-.modal-header {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 12px 16px; border-bottom: 1px solid var(--border);
-  background: var(--bg-sidebar); flex-shrink: 0;
-}
-.header-left { display: flex; align-items: center; gap: 8px; }
-.modal-header strong { color: var(--fg-secondary); font-size: 13px; font-weight: 600; }
-.close-btn {
-  display: flex; align-items: center; justify-content: center;
-  width: 24px; height: 24px; border-radius: 5px;
-  background: none; border: none; color: var(--fg-placeholder); cursor: pointer;
-  transition: all 0.15s;
-}
-.close-btn:hover { background: rgba(255,255,255,0.07); color: var(--fg-muted); }
+.ds-live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); }
 
-.tab-bar {
-  display: flex; padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-sidebar); flex-shrink: 0; gap: 2px;
-}
-.tab-btn {
-  display: flex; align-items: center; gap: 6px;
-  padding: 5px 10px; font-size: 12px; font-weight: 500;
-  color: var(--fg-muted); background: none; border: none; border-radius: 6px;
-  cursor: pointer; transition: all 0.15s; white-space: nowrap;
-}
-.tab-btn svg { opacity: 0.6; transition: opacity 0.15s; }
-.tab-btn:hover { color: var(--fg-secondary); background: rgba(255,255,255,0.04); }
-.tab-btn:hover svg { opacity: 0.9; }
-.tab-btn.active { color: var(--fg-primary); background: rgba(255,255,255,0.09); }
-.tab-btn.active svg { opacity: 1; }
+.ds-gap { margin-bottom: 12px; }
+.ds-gap-top { margin-top: 14px; }
+.ds-gap-top-sm { margin-top: 8px; }
+.ds-accent { color: var(--accent); }
 
-.modal-body {
-  padding: 16px; font-size: 13px; color: var(--fg-secondary);
-  line-height: 1.55; overflow-y: auto; flex: 1;
-  text-align: left;
-  scrollbar-width: thin; scrollbar-color: var(--border) transparent;
-}
-.modal-body::-webkit-scrollbar { width: 5px; }
-.modal-body::-webkit-scrollbar-track { background: transparent; }
-.modal-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+.ds-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.ds-section-head .form-section-title { margin: 0 0 0 4px; }
+.form-section-title.mono { font-family: var(--font-mono); font-weight: 500; }
 
-.picker-top {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 12px; margin-bottom: 12px;
-}
-.hint { color: var(--fg-muted); font-size: 12px; margin: 0; text-align: left; }
-
-.refresh-btn {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 5px 11px; border-radius: 6px; font-size: 12px; font-weight: 500;
-  background: var(--bg-card); border: 1px solid var(--border); color: var(--fg-muted);
-  cursor: pointer; transition: all 0.15s; flex-shrink: 0;
-  white-space: nowrap;
-}
-.refresh-btn:hover:not(:disabled) { background: var(--bg-active); color: var(--fg-secondary); border-color: var(--border); }
-.refresh-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-
-.install-all-btn {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 5px 11px; border-radius: 6px; font-size: 12px; font-weight: 500;
-  background: rgba(59,130,246,0.1); border: 1px solid rgba(59,130,246,0.25); color: var(--accent);
-  cursor: pointer; transition: all 0.15s; flex-shrink: 0;
-  white-space: nowrap;
-}
-.install-all-btn:hover { background: rgba(59,130,246,0.2); border-color: rgba(59,130,246,0.4); }
-
-.device-list { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
-
-.device-row {
-  display: flex; align-items: center; gap: 10px;
-  padding: 9px 11px;
-  background: rgba(255,255,255,0.022); border: 1px solid #232628;
-  border-radius: 7px; transition: border-color 0.15s;
-}
-.device-row:hover { border-color: #363a3d; background: rgba(255,255,255,0.035); }
-
-.device-thumb {
-  width: 34px; height: 34px; border-radius: 7px;
-  background: var(--accent-muted); border: 1px solid rgba(59,130,246,0.15);
-  display: flex; align-items: center; justify-content: center;
-  color: var(--accent); flex-shrink: 0;
-}
-
-.device-info { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; }
-.device-model { color: var(--fg-secondary); font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.device-serial { color: var(--fg-muted); font-size: 11px; font-family: monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-.type-badge {
-  font-size: 10px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: 0.05em; padding: 2px 7px; border-radius: 10px; flex-shrink: 0;
-}
-.type-badge.emulator { background: var(--accent-muted); color: var(--accent); border: 1px solid rgba(59,130,246,0.2); }
-.type-badge.device   { background: rgba(52,211,153,0.08); color: #34d399; border: 1px solid rgba(52,211,153,0.18); }
-.type-badge.offline  { background: rgba(100,100,110,0.12); color: #6b7280; border: 1px solid rgba(100,100,110,0.25); }
-
-.row-actions { display: flex; gap: 4px; flex-shrink: 0; }
-
-.pill {
-  display: inline-flex; align-items: center; gap: 4px;
-  padding: 4px 9px; border-radius: 5px; font-size: 11px; font-weight: 600;
-  cursor: pointer; border: 1px solid transparent; transition: all 0.15s;
-}
-.pill.install { background: rgba(59,130,246,0.13); color: var(--accent); border-color: rgba(59,130,246,0.22); }
-.pill.install:hover { background: rgba(59,130,246,0.25); }
-.pill.install:disabled { opacity: 0.35; cursor: not-allowed; }
-.pill.revert  { background: rgba(239,68,68,0.09);  color: var(--setup-error); border-color: rgba(239,68,68,0.18); }
-.pill.revert:hover  { background: rgba(239,68,68,0.2); }
-
-@keyframes shimmer { 0%{background-position:-400px 0} 100%{background-position:400px 0} }
-.sk {
-  background: linear-gradient(90deg, var(--bg-card) 25%, var(--bg-active) 50%, var(--bg-card) 75%);
-  background-size: 800px 100%; animation: shimmer 1.4s infinite linear;
-}
-
-.empty-state { text-align: center; padding: 24px 0; color: var(--fg-placeholder); display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.empty-title { color: var(--fg-placeholder); font-size: 13px; font-weight: 500; margin: 6px 0 0; }
-.empty-sub   { font-size: 11.5px; color: var(--fg-placeholder); margin: 0; }
-.empty-sub code { color: var(--fg-muted); background: var(--bg-card); padding: 1px 4px; border-radius: 3px; }
-
-.prereq-note {
-  display: flex; align-items: flex-start; gap: 7px;
-  font-size: 11.5px; color: var(--fg-muted); line-height: 1.5;
-  border-top: 1px solid var(--border-subtle); padding-top: 10px; margin-top: 6px;
-  text-align: left;
-}
-.prereq-note strong { color: var(--fg-muted); }
-
-.proxy-toggle-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  border-top: 1px solid var(--border-subtle); padding-top: 10px; margin-top: 6px;
-}
-.proxy-toggle-info {
-  display: flex; align-items: flex-start; gap: 7px;
-  font-size: 11.5px; color: var(--fg-muted); line-height: 1.5; flex: 1;
-}
-.proxy-toggle-actions { display: flex; gap: 6px; flex-shrink: 0; }
-.proxy-on  { color: var(--setup-success); }
-.proxy-off { color: var(--fg-muted); }
-.proxy-services { color: var(--fg-muted); font-size: 10.5px; }
-
-.progress-header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
-.progress-title  { color: var(--fg-secondary); font-size: 14px; font-weight: 600; text-align: left; }
-.progress-sub    { color: var(--fg-placeholder); font-size: 11px; margin-top: 2px; text-align: left; }
-.progress-sub code { color: var(--fg-muted); font-family: monospace; }
-
-.progress-steps { display: flex; flex-direction: column; gap: 5px; }
-
-.progress-step {
-  display: flex; align-items: center; gap: 10px;
-  padding: 9px 12px; border-radius: 7px;
-  border: 1px solid var(--border-subtle); font-size: 13px; color: var(--fg-placeholder);
-  transition: all 0.22s; text-align: left;
-}
-.progress-step.loading { border-color: var(--accent-border); color: #e5e7eb; background: rgba(59,130,246,0.06); }
-.progress-step.success { border-color: rgba(52,211,153,0.22); color: #34d399; background: rgba(52,211,153,0.05); }
-.progress-step.error   { border-color: rgba(239,68,68,0.28);  color: var(--setup-error); background: rgba(239,68,68,0.06); }
-.progress-step.skip    { opacity: 0.32; }
-
-.step-icon  { width: 18px; display: flex; justify-content: center; flex-shrink: 0; }
-.step-label { flex: 1; }
-
-.alert {
-  display: flex; align-items: flex-start; gap: 8px;
-  font-size: 12px; padding: 9px 12px; border-radius: 6px;
-  border: 1px solid transparent; line-height: 1.5; text-align: left;
-}
-.alert.error   { color: #fca5a5; background: rgba(239,68,68,0.07);  border-color: rgba(239,68,68,0.16); }
-.alert.success { color: #6ee7b7; background: rgba(52,211,153,0.06); border-color: rgba(52,211,153,0.15); }
-.alert.warning { color: var(--method-put); background: var(--warning-muted); border-color: rgba(245,158,11,0.15); }
-
-.os-proxy-banner {
-  display: flex; align-items: center; gap: 9px;
-  font-size: 12px; padding: 9px 12px; border-radius: 6px;
-  border: 1px solid rgba(245,158,11,0.18); background: var(--warning-muted);
-  color: var(--method-put); line-height: 1.45;
-  margin-bottom: 12px;
-}
-.os-proxy-banner.active {
-  border-color: rgba(52,211,153,0.18); background: rgba(52,211,153,0.06); color: #6ee7b7;
-}
-.os-proxy-banner .banner-text { flex: 1; }
-.os-proxy-banner .banner-action {
-  flex-shrink: 0;
-  font-size: 11px; font-weight: 600;
-  padding: 4px 10px; border-radius: 4px;
-  background: rgba(245,158,11,0.18); border: 1px solid rgba(245,158,11,0.28);
-  color: var(--method-put); cursor: pointer; transition: background 0.15s;
-}
-.os-proxy-banner .banner-action:hover:not(:disabled) { background: rgba(245,158,11,0.28); }
-.os-proxy-banner .banner-action:disabled { opacity: 0.6; cursor: progress; }
-
-.instruction-list {
-  padding-left: 20px; display: flex; flex-direction: column;
-  gap: 10px; color: var(--fg-muted); margin: 0; text-align: left;
-}
-.instruction-list li { padding-left: 4px; }
-.instruction-list strong { color: var(--fg-secondary); }
-
-.instruction-sublist {
-  list-style: disc; padding-left: 18px; margin: 8px 0 0;
-  display: flex; flex-direction: column; gap: 8px;
-}
-.instruction-sublist li { padding-left: 0; }
-
-.info-box {
-  margin-top: 8px; padding: 9px 12px; background: var(--bg-deepest);
-  border-radius: 6px; border: 1px solid var(--border);
-  display: flex; flex-direction: column; gap: 6px;
-}
-.info-row { display: flex; align-items: center; gap: 8px; }
-.info-label { color: var(--fg-muted); font-size: 11px; width: 60px; flex-shrink: 0; text-align: left; }
-.info-val {
+/* Device rows */
+.ds-device { min-height: 52px; padding: 8px 12px; }
+.ds-thumb {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; flex-shrink: 0; border-radius: 8px;
   background: var(--accent-muted); color: var(--accent);
-  border: 1px solid rgba(59,130,246,0.2);
-  padding: 2px 8px; border-radius: 4px; font-size: 13px;
-  font-weight: 700; font-family: monospace;
 }
-.info-val.copyable { cursor: pointer; user-select: all; transition: background 0.15s, color 0.15s, border-color 0.15s; }
-.info-val.copyable:hover { background: rgba(59,130,246,0.2); }
-.info-val.copied { background: rgba(52,211,153,0.12) !important; color: #34d399 !important; border-color: rgba(52,211,153,0.3) !important; }
+.ds-thumb.dim { background: var(--glass-pressed); color: var(--fg-muted); }
+.ds-device-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ds-device-name { font-size: 13px; font-weight: 550; color: var(--fg-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ds-device-sub { font-size: 11px; color: var(--fg-muted); font-family: var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ds-device-sub.err { color: var(--error); font-family: inherit; }
+.ds-actions { display: flex; gap: 4px; flex-shrink: 0; }
+
+.ds-notice-text { flex: 1; }
+.notice .btn { flex-shrink: 0; align-self: center; }
+
+/* Skeleton */
+.sk {
+  border-radius: 4px; flex-shrink: 0;
+  background: linear-gradient(90deg, var(--glass-hover) 25%, var(--glass-pressed) 50%, var(--glass-hover) 75%);
+  background-size: 200% 100%;
+  animation: ds-shimmer 1.4s ease infinite;
+}
+@keyframes ds-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+
+/* Progress */
+.ds-progress-head { display: flex; align-items: center; gap: 12px; margin: 4px 0 14px; }
+.ds-progress-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 38px; height: 38px; flex-shrink: 0; border-radius: 11px;
+  background: var(--accent-muted); color: var(--accent);
+}
+.ds-progress-icon.revert { background: var(--error-muted); color: var(--error); }
+.ds-progress-title { font-size: 14px; font-weight: 650; color: var(--fg-primary); }
+
+.ds-step { min-height: 42px; }
+.ds-step-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; flex-shrink: 0; color: var(--fg-muted); }
+.ds-step.loading .ds-step-icon { color: var(--accent); }
+.ds-step.success .ds-step-icon { color: var(--success); }
+.ds-step.error .ds-step-icon { color: var(--error); }
+.ds-step.skip { opacity: 0.55; }
+.ds-step-label { flex: 1; min-width: 0; font-size: 12.5px; color: var(--fg-primary); }
+.ds-step.pending .ds-step-label, .ds-step:not(.loading):not(.success):not(.error):not(.skip) .ds-step-label { color: var(--fg-secondary); }
+.ds-step-num {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; border-radius: 50%;
+  font-size: 10.5px; font-weight: 650;
+  background: var(--glass-pressed); color: var(--fg-muted);
+}
+.ds-step-num.accent { width: 22px; height: 22px; font-size: 11.5px; background: var(--accent); color: #fff; flex-shrink: 0; }
+
+/* Numbered how-to lists */
+.howto {
+  list-style: none; counter-reset: howto;
+  margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: 14px;
+  font-size: 12.5px; line-height: 1.6; color: var(--fg-secondary);
+}
+.howto > li { counter-increment: howto; position: relative; padding-left: 32px; }
+.howto > li::before {
+  content: counter(howto);
+  position: absolute; left: 0; top: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 21px; height: 21px; border-radius: 50%;
+  font-size: 11px; font-weight: 650;
+  background: var(--accent-muted); color: var(--accent);
+}
+.howto strong { color: var(--fg-primary); font-weight: 600; }
+.howto-sub { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+
+.ds-intro { margin: 0 0 16px; font-size: 12.5px; line-height: 1.6; color: var(--fg-muted); }
+.ds-intro strong { color: var(--fg-primary); }
+.ds-fine { display: block; margin-top: 6px; font-size: 11.5px; color: var(--fg-muted); }
+.ds-or { margin-top: 10px; }
+
 .ic {
-  background: var(--bg-card); color: var(--fg-muted); padding: 1px 5px;
-  border-radius: 3px; font-family: monospace; font-size: 11.5px;
-  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono); font-size: 11.5px;
+  padding: 1px 5px; border-radius: 5px;
+  background: var(--glass-pressed); color: var(--fg-primary);
+  overflow-wrap: anywhere;
 }
 
-.config-body { gap: 0; }
-
-.config-intro {
-  font-size: 12.5px; color: var(--fg-muted); line-height: 1.65;
-  margin: 0 0 16px; text-align: left;
+/* Copyable key/value rows */
+.ds-kv { margin-top: 8px; }
+.ds-kv .form-row { min-height: 36px; }
+.ds-kv .form-label { min-width: 80px; color: var(--fg-muted); }
+.ds-copy-val {
+  margin-left: auto;
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 24px; padding: 0 8px; border: none; border-radius: 7px;
+  background: transparent; color: var(--fg-primary);
+  font-family: var(--font-mono); font-size: 12px;
+  cursor: default; user-select: all;
+  transition: background 0.12s, color 0.12s;
 }
-.config-intro strong { color: var(--fg-muted); }
+.ds-copy-val svg { color: var(--fg-muted); opacity: 0; transition: opacity 0.12s; }
+.ds-copy-val:hover { background: var(--glass-pressed); }
+.ds-copy-val:hover svg { opacity: 1; }
+.ds-copy-val.copied { background: var(--success-muted); color: var(--success); }
+.ds-copy-val.copied svg { color: var(--success); opacity: 1; }
+.btn.ds-copied { color: var(--success); }
 
-.code-card {
-  border: 1px solid var(--border); border-radius: 8px;
-  overflow: hidden; margin-bottom: 14px;
+.ds-push-select { width: auto; max-width: 260px; }
+.ds-push-name { font-size: 12.5px; color: var(--fg-primary); }
+.ds-push-name.muted { color: var(--fg-muted); }
+.ds-log { margin-top: 8px; max-height: 140px; overflow-y: auto; font-size: 10.5px; }
+
+/* QR codes always sit on white so they scan in either theme */
+.ds-qr-card {
+  display: inline-flex; padding: 6px; border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 0 0 0.5px var(--border), var(--shadow-sm);
 }
+.ds-qr-card.lg { padding: 10px; border-radius: 18px; }
+.ds-qr-card canvas { display: block; }
+.ds-qr-inline { display: flex; align-items: center; gap: 14px; margin-top: 10px; }
+.ds-qr-hero { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 18px 0 4px; }
+.ds-qr-caption { font-size: 11.5px; color: var(--fg-muted); }
+.wg-qr-canvas { width: 180px; height: 180px; image-rendering: pixelated; }
 
-.code-card-header {
-  display: flex; align-items: flex-start; gap: 10px;
-  padding: 10px 13px;
-  background: rgba(255,255,255,0.02);
-  border-bottom: 1px solid var(--border);
-}
+/* VPN */
+.ds-tall { min-height: 54px; }
+.ds-switch-btn { border: none; padding: 0; }
+.ds-switch-btn:disabled { opacity: 0.5; }
+.ds-port { width: 96px; text-align: center; }
+.ds-starting { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 12.5px; color: var(--accent); }
+.ds-conf { max-height: 160px; overflow-y: auto; margin: 0; }
 
-.step-num {
-  width: 20px; height: 20px; border-radius: 50%; flex-shrink: 0;
-  background: rgba(59,130,246,0.16); color: var(--accent);
-  font-size: 11px; font-weight: 700; margin-top: 1px;
-  display: flex; align-items: center; justify-content: center;
-}
+/* Code cards (App Config / CLI) */
+.ds-code-head { display: flex; align-items: center; gap: 10px; margin: 0 0 8px 2px; }
+.ds-code-title { font-size: 12.5px; font-weight: 600; color: var(--fg-primary); }
+.ds-code-sub { font-size: 11.5px; color: var(--fg-muted); }
+.ds-code { margin: 0; white-space: pre; word-break: normal; overflow-x: auto; tab-size: 4; }
 
-.code-card-meta { flex: 1; min-width: 0; text-align: left; }
-.code-card-title { color: var(--fg-secondary); font-size: 12.5px; font-weight: 600; margin-bottom: 2px; }
-.code-card-sub   { color: var(--fg-placeholder); font-size: 11px; }
+.ds-note-title { font-size: 12px; font-weight: 600; color: var(--fg-primary); }
+.ds-note { font-size: 12px; line-height: 1.6; color: var(--fg-muted); }
 
-.filepath {
-  font-family: monospace; font-size: 11.5px;
-  background: rgba(255,255,255,0.06); padding: 1px 5px;
-  border-radius: 3px; color: var(--fg-muted);
-}
-
-.copy-btn {
-  display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
-  padding: 4px 10px; border-radius: 5px; font-size: 11px; font-weight: 600;
-  cursor: pointer; transition: all 0.15s; white-space: nowrap;
-  background: rgba(255,255,255,0.04); border: 1px solid #2a2d30; color: var(--fg-muted);
-}
-.copy-btn:hover { background: var(--surface-hover-strong); color: var(--fg-secondary); }
-.copy-btn.copied { color: #34d399; border-color: rgba(52,211,153,0.28); background: rgba(52,211,153,0.06); }
-
-.code-scroll {
-  overflow-x: auto; overflow-y: auto;
-  max-height: 260px;
-  scrollbar-width: thin; scrollbar-color: var(--border) transparent;
-}
-.code-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
-.code-scroll::-webkit-scrollbar-track { background: transparent; }
-.code-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
-
-.code-pre {
-  margin: 0; padding: 13px 15px;
-  background: var(--bg-deepest);
-  font-family: 'SF Mono', 'Fira Code', ui-monospace, 'Cascadia Code', Consolas, monospace;
-  font-size: 12px; line-height: 1.7;
-  white-space: pre; tab-size: 4;
-  text-align: left;
-  /* Don't let pre shrink — let the scroll container handle overflow */
-  min-width: max-content;
-}
-
+/* XML highlighting (v-html) */
 :deep(.xt-comment) { color: var(--syntax-green); font-style: italic; }
 :deep(.xt-tag)     { color: var(--syntax-cyan); }
 :deep(.xt-attr)    { color: var(--accent); }
@@ -1596,120 +1355,6 @@ export https_proxy=http://{{ proxyIP }}:{{ proxyPort }}</pre>
 :deep(.xt-punct)   { color: var(--fg-muted); }
 :deep(.xt-decl)    { color: var(--syntax-purple); }
 
-.note-card {
-  font-size: 12px; color: var(--fg-muted); line-height: 1.6; text-align: left;
-  padding: 9px 12px; background: rgba(255,255,255,0.015);
-  border: 1px solid var(--border-subtle); border-radius: 6px;
-}
-.note-label { font-size: 11px; font-weight: 700; color: var(--fg-muted); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 3px; }
-.note-card p { margin: 0; }
-.note-card .ic { color: var(--fg-muted); }
-
-.modal-footer {
-  padding: 10px 16px; border-top: 1px solid var(--border);
-  display: flex; justify-content: flex-end; align-items: center; gap: 7px;
-  background: var(--bg-sidebar); flex-shrink: 0;
-}
-.footer-btn {
-  display: inline-flex; align-items: center; gap: 5px;
-  background: var(--bg-active); border: 1px solid var(--border); color: var(--fg-secondary);
-  border-radius: 5px; padding: 5px 14px; font-size: 12px;
-  cursor: pointer; transition: all 0.15s;
-}
-.footer-btn:hover { background: var(--border); color: var(--fg-secondary); }
-.footer-btn.ghost { background: transparent; border-color: var(--bg-active); color: var(--fg-muted); }
-.footer-btn.ghost:hover { background: rgba(255,255,255,0.04); color: var(--fg-muted); }
-
 @keyframes spin { to { transform: rotate(360deg); } }
 .spinning { animation: spin 0.8s linear infinite; }
-
-.wg-body { gap: 12px; }
-
-.wg-status-pill {
-  display: inline-flex; align-items: center;
-  font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
-  padding: 2px 7px; border-radius: 10px; margin-left: 8px;
-}
-.wg-status-pill.pill-ready   { background: rgba(52,211,153,0.12); color: #34d399; border: 1px solid rgba(52,211,153,0.25); }
-.wg-status-pill.pill-starting { background: rgba(96,165,250,0.12); color: var(--accent); border: 1px solid rgba(96,165,250,0.25); }
-.wg-status-pill.pill-off     { background: rgba(100,110,115,0.12); color: #6b7280; border: 1px solid #2a2d30; }
-.wg-status-pill.pill-error   { background: rgba(248,113,113,0.12); color: var(--setup-error); border: 1px solid rgba(248,113,113,0.25); }
-
-.tab-vpn-dot {
-  display: inline-block; width: 6px; height: 6px; border-radius: 50%;
-  background: var(--setup-success); margin-left: 5px; flex-shrink: 0;
-}
-
-.wg-toggle-row {
-  display: flex; align-items: center; justify-content: space-between;
-  background: rgba(255,255,255,0.025); border: 1px solid #1e2124;
-  border-radius: 7px; padding: 10px 13px;
-}
-.wg-toggle-info { display: flex; flex-direction: column; gap: 2px; }
-.wg-toggle-title { font-size: 13px; font-weight: 600; color: var(--fg-secondary); }
-.wg-toggle-sub   { font-size: 11px; color: var(--fg-muted); }
-
-.wg-toggle-btn {
-  display: flex; align-items: center; gap: 7px;
-  background: none; border: none; cursor: pointer; padding: 0;
-}
-.wg-toggle-btn:disabled { opacity: 0.5; cursor: default; }
-.wg-toggle-track {
-  width: 34px; height: 18px; border-radius: 9px;
-  background: var(--bg-active); border: 1px solid var(--border);
-  position: relative; transition: background 0.2s;
-  display: flex; align-items: center; padding: 2px;
-}
-.wg-toggle-btn.active .wg-toggle-track  { background: var(--success-muted); border-color: var(--setup-success); }
-.wg-toggle-btn.loading .wg-toggle-track { background: var(--accent-muted); border-color: var(--accent); }
-.wg-toggle-thumb {
-  width: 12px; height: 12px; border-radius: 50%;
-  background: var(--fg-muted); transition: transform 0.2s, background 0.2s;
-}
-.wg-toggle-btn.active  .wg-toggle-thumb { transform: translateX(16px); background: var(--setup-success); }
-.wg-toggle-btn.loading .wg-toggle-thumb { transform: translateX(8px);  background: var(--accent); }
-.wg-toggle-label { font-size: 12px; color: var(--fg-muted); min-width: 22px; }
-.wg-toggle-btn.active .wg-toggle-label { color: var(--setup-success); }
-
-.wg-port-row {
-  display: flex; align-items: center; gap: 10px;
-  padding: 8px 13px; background: rgba(255,255,255,0.02);
-  border: 1px solid var(--border); border-radius: 7px;
-}
-.wg-port-label { font-size: 12px; color: var(--fg-muted); flex: 1; }
-.wg-port-input {
-  width: 80px; background: var(--bg-card); border: 1px solid var(--border);
-  color: var(--fg-secondary); font-size: 12px; padding: 4px 8px; border-radius: 5px;
-  text-align: center;
-}
-.wg-port-input:focus { outline: none; border-color: var(--accent); }
-
-.wg-starting {
-  display: flex; align-items: center; gap: 9px;
-  font-size: 13px; color: var(--accent); padding: 8px 0;
-}
-
-.wg-qr-section {
-  display: flex; flex-direction: column; align-items: center; gap: 8px;
-  padding: 16px; background: rgba(255,255,255,0.025); border: 1px solid var(--border); border-radius: 8px;
-}
-.wg-qr-canvas { width: 180px; height: 180px; image-rendering: pixelated; }
-.wg-qr-hint   { font-size: 11px; color: var(--fg-muted); }
-
-.wg-conf-header {
-  display: flex; align-items: center; justify-content: space-between;
-  font-size: 11px; color: var(--fg-muted); font-family: monospace;
-  padding: 0 2px;
-}
-.wg-conf-pre {
-  background: var(--bg-deepest); border: 1px solid var(--border); border-radius: 6px;
-  padding: 10px 12px; font-size: 11px; color: var(--setup-success); font-family: monospace;
-  white-space: pre-wrap; word-break: break-all; max-height: 160px; overflow-y: auto;
-  margin: 0;
-}
-
-.alert.info {
-  background: rgba(96,165,250,0.08); border: 1px solid rgba(96,165,250,0.2); color: var(--accent);
-}
-
 </style>

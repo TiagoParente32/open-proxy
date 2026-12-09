@@ -2,30 +2,57 @@ import { ref, computed } from 'vue'
 import { EditorView } from '@codemirror/view'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags as t } from '@lezer/highlight'
+// base.json holds the shared defaults every theme is layered on top of.
+import baseTheme from '../themes/base.json'
 import darkTheme from '../themes/dark.json'
+import lightTheme from '../themes/light.json'
 import midnightTheme from '../themes/midnight.json'
 import oceanTheme from '../themes/ocean.json'
-import lightTheme from '../themes/light.json'
 import crimsonTheme from '../themes/crimson.json'
 import emberTheme from '../themes/ember.json'
 
+// "System" follows the OS appearance and swaps between Light and Dark.
+const darkQuery = typeof window !== 'undefined' && window.matchMedia
+  ? window.matchMedia('(prefers-color-scheme: dark)')
+  : null
+const systemDark = ref(darkQuery ? darkQuery.matches : true)
+
+const isMacPlatform = () => window.electronAPI?.platform === 'darwin'
+
 const THEMES = [
-  { ...darkTheme,    preview: { bg: '#1e1e1f', accent: '#3b82f6', sidebar: '#222223' } },
+  { id: 'system', name: 'System', auto: true, preview: { bg: '#ffffff', accent: '#007aff', sidebar: '#1e1e1e' } },
+  { ...lightTheme,   preview: { bg: '#ffffff', accent: '#007aff', sidebar: '#ececec' } },
+  { ...darkTheme,    preview: { bg: '#1e1e1e', accent: '#0a84ff', sidebar: '#2c2c2e' } },
   { ...midnightTheme,preview: { bg: '#0d1117', accent: '#58a6ff', sidebar: '#161b22' } },
   { ...oceanTheme,   preview: { bg: '#0f2035', accent: '#06b6d4', sidebar: '#132540' } },
   { ...crimsonTheme, preview: { bg: '#1a0c10', accent: '#e11d48', sidebar: '#200f13' } },
-  { ...emberTheme, preview: { bg: '#fafafa', accent: '#ff6c37', sidebar: '#e8e8e8' } },
-  { ...lightTheme,   preview: { bg: '#fafafa', accent: '#3b82f6', sidebar: '#f0f0f0' } },
+  { ...emberTheme,   preview: { bg: '#fafafa', accent: '#ff6c37', sidebar: '#e8e8e8' } },
 ]
 
 export const themes = THEMES
-export const currentThemeId = ref(localStorage.getItem('openproxy-theme') || 'dark')
+const DEFAULT_THEME = 'system'
+// 'macos' was the id of the system-following theme during development
+const normalizeId = (id) => (id === 'macos' ? 'system' : id)
+export const currentThemeId = ref(normalizeId(localStorage.getItem('openproxy-theme')) || DEFAULT_THEME)
+
+// Resolves an id to the concrete palette (System picks Light or Dark).
+function resolveEntry(id) {
+  const entry = THEMES.find(th => th.id === id) || darkTheme
+  if (!entry.auto) return entry
+  return systemDark.value ? darkTheme : lightTheme
+}
 
 function resolveTheme(id) {
-  const entry = THEMES.find(th => th.id === id) || THEMES[0]
-  const base = { ...darkTheme.variables }
-  const overrides = entry.variables
-  return { ...base, ...overrides }
+  const entry = resolveEntry(id)
+  const base = { ...baseTheme.variables }
+  const vars = { ...base, ...entry.variables }
+  // Translucent window/sidebar only works with native vibrancy (macOS app).
+  // Everywhere else fall back to solid colours.
+  if (!isMacPlatform()) {
+    vars['--bg-window'] = vars['--bg-window-opaque']
+    vars['--bg-sidebar-pane'] = vars['--bg-sidebar-pane-opaque']
+  }
+  return vars
 }
 
 // Builds a full CodeMirror theme (chrome + syntax) from the resolved token map.
@@ -84,19 +111,41 @@ function buildCMTheme(vars, isDark) {
 }
 
 export function applyTheme(id) {
+  id = normalizeId(id)
   const root = document.documentElement
   const resolved = resolveTheme(id)
   Object.entries(resolved).forEach(([k, v]) => root.style.setProperty(k, v))
-  const themeEntry = THEMES.find(th => th.id === id) || THEMES[0]
+  const themeEntry = resolveEntry(id)
   root.style.setProperty('color-scheme', themeEntry.dark ? 'dark' : 'light')
+  root.dataset.theme = id
   currentThemeId.value = id
   localStorage.setItem('openproxy-theme', id)
   window.electronAPI?.themeChanged?.(id)
 }
 
+// One-time move to the redesigned theme. Everyone who updates lands on
+// "System" once; the flag then keeps any theme they pick afterwards.
+// Bump the value to run a future migration.
+const THEME_MIGRATION_KEY = 'openproxy-theme-migrated'
+const THEME_MIGRATION = 'liquid-glass-1'
+
+function migrateTheme() {
+  try {
+    if (localStorage.getItem(THEME_MIGRATION_KEY) === THEME_MIGRATION) return
+    localStorage.setItem('openproxy-theme', DEFAULT_THEME)
+    localStorage.setItem(THEME_MIGRATION_KEY, THEME_MIGRATION)
+  } catch { /* storage unavailable: fall back to whatever is saved */ }
+}
+
 export function initTheme() {
-  const saved = localStorage.getItem('openproxy-theme') || 'dark'
+  migrateTheme()
+  const saved = localStorage.getItem('openproxy-theme') || DEFAULT_THEME
   applyTheme(saved)
+  // Re-apply the System theme when the OS switches between light and dark
+  darkQuery?.addEventListener?.('change', (e) => {
+    systemDark.value = e.matches
+    if (currentThemeId.value === 'system') applyTheme('system')
+  })
   // Listen for theme changes triggered from the OS menu
   window.electronAPI?.onSetTheme?.((id) => applyTheme(id))
 }
@@ -104,7 +153,7 @@ export function initTheme() {
 // Reactive CM extension array — rebuilds whenever the theme changes.
 // Components use this directly: extensions = computed(() => [json(), ...cmTheme.value])
 export const cmTheme = computed(() => {
-  const entry = THEMES.find(th => th.id === currentThemeId.value) || THEMES[0]
-  const resolved = resolveTheme(entry.id)
+  const entry = resolveEntry(currentThemeId.value)
+  const resolved = resolveTheme(currentThemeId.value)
   return buildCMTheme(resolved, entry.dark !== false)
 })

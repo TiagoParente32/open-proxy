@@ -73,12 +73,14 @@ const MENUS = [
       {
         label: 'Theme',
         submenu: [
+          { label: 'System',   action: () => applyTheme('system'),   checked: () => currentThemeId.value === 'system' },
+          { label: 'Light',    action: () => applyTheme('light'),    checked: () => currentThemeId.value === 'light' },
           { label: 'Dark',     action: () => applyTheme('dark'),     checked: () => currentThemeId.value === 'dark' },
+          { type: 'separator' },
           { label: 'Midnight', action: () => applyTheme('midnight'), checked: () => currentThemeId.value === 'midnight' },
           { label: 'Ocean',    action: () => applyTheme('ocean'),    checked: () => currentThemeId.value === 'ocean' },
           { label: 'Crimson',  action: () => applyTheme('crimson'),  checked: () => currentThemeId.value === 'crimson' },
           { label: 'Ember',    action: () => applyTheme('ember'),    checked: () => currentThemeId.value === 'ember' },
-          { label: 'Light',    action: () => applyTheme('light'),    checked: () => currentThemeId.value === 'light' },
         ],
       },
       {

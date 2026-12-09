@@ -1,5 +1,6 @@
 import { createApp } from 'vue'
 import './style.css'
+import './dialogs.css'
 import App from './App.vue'
 
 // Disable macOS autocorrect/spellcheck/autocapitalize on all inputs and textareas
