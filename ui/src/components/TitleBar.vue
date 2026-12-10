@@ -240,8 +240,10 @@ onUnmounted(() => document.removeEventListener('mousedown', handleOutsideClick))
 .titlebar-win {
   display: flex;
   align-items: center;
+  /* Same height as main.js's TITLEBAR_HEIGHT (the Windows caption overlay). */
   height: 30px;
-  background: var(--bg-sidebar);
+  /* The toolbar's colour, so strip and toolbar read as one bar. */
+  background: var(--bg-main);
   padding: 0;
   flex-shrink: 0;
   user-select: none;

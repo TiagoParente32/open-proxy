@@ -110,6 +110,20 @@ function buildCMTheme(vars, isDark) {
   return [chrome, syntax]
 }
 
+// An opaque #rrggbb for `color` painted over `under`. Windows' caption-button
+// overlay takes plain colours, while theme tokens can be rgba.
+function toOpaqueHex(color, under = '#000000') {
+  const ctx = document.createElement('canvas').getContext('2d')
+  if (!ctx) return null
+  ctx.canvas.width = ctx.canvas.height = 1
+  ctx.fillStyle = under
+  ctx.fillRect(0, 0, 1, 1)
+  ctx.fillStyle = color
+  ctx.fillRect(0, 0, 1, 1)
+  const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data
+  return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('')
+}
+
 export function applyTheme(id) {
   id = normalizeId(id)
   const root = document.documentElement
@@ -122,7 +136,11 @@ export function applyTheme(id) {
   localStorage.setItem('openproxy-theme', id)
   // System lets the OS decide; every other theme pins native chrome to its own appearance
   const appearance = THEMES.find(th => th.id === id)?.auto ? 'system' : (themeEntry.dark ? 'dark' : 'light')
-  window.electronAPI?.themeChanged?.(id, appearance)
+  // Windows draws native caption buttons over TitleBar.vue's strip: give them
+  // the strip's colours so the two read as one surface.
+  const bg = resolved['--bg-main']
+  const overlay = { color: toOpaqueHex(bg), symbolColor: toOpaqueHex(resolved['--fg-muted'], bg) }
+  window.electronAPI?.themeChanged?.(id, appearance, overlay)
 }
 
 // One-time move to the redesigned theme. Everyone who updates lands on

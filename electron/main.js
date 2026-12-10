@@ -67,23 +67,14 @@ let toolbarVisibility = {
   osProxy: true,
 }
 
-// Windows titleBarOverlay colors per theme (bg = --bg-sidebar, symbol = --fg-muted)
-const OVERLAY_COLORS = {
-  dark:     { color: '#2c2c2e', symbolColor: '#a1a1a6' },
-  midnight: { color: '#161b22', symbolColor: '#8b949e' },
-  ocean:    { color: '#132540', symbolColor: '#7da8c8' },
-  crimson:  { color: '#200f13', symbolColor: '#a07080' },
-  ember:    { color: '#e8e8e8', symbolColor: '#5c5c5c' },
-  light:    { color: '#f6f6f6', symbolColor: '#6e6e73' },
-}
-
-// The System theme follows the OS appearance, so its overlay does too.
-const overlayColorsFor = (id) => {
-  if (id === 'system' || id === 'macos') {
-    return nativeTheme.shouldUseDarkColors ? OVERLAY_COLORS.dark : OVERLAY_COLORS.light
-  }
-  return OVERLAY_COLORS[id] || OVERLAY_COLORS.dark
-}
+// Windows titleBarOverlay: native caption buttons drawn over TitleBar.vue's
+// strip, so they must match its height and colours. The renderer sends the
+// theme's real colours with every theme change (useTheme.js); this is only
+// what the window starts with, matching its initial backgroundColor.
+const TITLEBAR_HEIGHT = 30
+const initialOverlay = () => nativeTheme.shouldUseDarkColors
+  ? { color: '#1e1e1e', symbolColor: '#8c8c8c' }
+  : { color: '#ffffff', symbolColor: '#808080' }
 
 async function buildUI () {
   if (app.isPackaged) return
@@ -166,10 +157,7 @@ function createWindow () {
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     // Windows-only native overlay controls (macOS uses hiddenInset, Linux uses custom HTML buttons)
     ...(process.platform === 'win32' && {
-      titleBarOverlay: {
-        ...overlayColorsFor('system'),
-        height:      30,
-      },
+      titleBarOverlay: { ...initialOverlay(), height: TITLEBAR_HEIGHT },
     }),
     // macOS: native sidebar vibrancy. The window is transparent so the
     // renderer's translucent sidebar (macOS theme) shows the blur through;
@@ -248,22 +236,16 @@ function setupIPC () {
     setupMenu()
   })
 
-  // Keep the Windows title-bar overlay in step when the OS flips light/dark
-  nativeTheme.on('updated', () => {
-    if (process.platform === 'win32' && win && (currentTheme === 'system' || currentTheme === 'macos')) {
-      win.setTitleBarOverlay({ ...overlayColorsFor(currentTheme), height: 38 })
-    }
-  })
-
-  ipcMain.on('theme:changed', (_e, id, appearance) => {
+  // The renderer re-applies the System theme when the OS flips light/dark,
+  // so this also keeps the Windows overlay in step with the OS.
+  ipcMain.on('theme:changed', (_e, id, appearance, overlay) => {
     currentTheme = id
     // Native chrome (macOS sidebar vibrancy, menus, dialogs) follows the OS
     // appearance unless told otherwise. Pin it to the app theme so a Light
     // theme on a dark-mode Mac doesn't get a dark blur behind its sidebar.
     nativeTheme.themeSource = ['light', 'dark'].includes(appearance) ? appearance : 'system'
-    if (process.platform === 'win32' && win) {
-      const colors = overlayColorsFor(id)
-      win.setTitleBarOverlay({ ...colors, height: 38 })
+    if (process.platform === 'win32' && win && overlay?.color) {
+      win.setTitleBarOverlay({ ...overlay, height: TITLEBAR_HEIGHT })
     }
     setupMenu()
   })
@@ -579,11 +561,8 @@ function setupMenu () {
 
 function setTheme(id) {
   currentTheme = id
+  // The renderer applies it and answers with theme:changed, overlay colours included.
   win?.webContents.send('theme:set', id)
-  if (process.platform === 'win32' && win) {
-    const colors = overlayColorsFor(id)
-    win.setTitleBarOverlay({ ...colors, height: 38 })
-  }
   setupMenu()
 }
 
