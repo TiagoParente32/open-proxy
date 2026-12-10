@@ -178,7 +178,11 @@
 .btn-tinted:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .btn-plain { background: transparent; box-shadow: none; color: var(--fg-secondary); }
 .btn-plain:hover { background: var(--glass-hover); color: var(--fg-primary); }
-.btn-plain.danger:hover { background: var(--error-muted); color: var(--error); }
+.btn-plain.danger:hover { background: var(--error); color: #fff; }
+/* On a selected (accent) row a red fill can vanish (Crimson, Ember): invert it. */
+.dlg-row.active .btn-plain { color: rgba(255, 255, 255, 0.85); }
+.dlg-row.active .btn-plain:hover { background: rgba(255, 255, 255, 0.2); color: #fff; }
+.dlg-row.active .btn-plain.danger:hover { background: #fff; color: var(--error); }
 .link { color: var(--accent); cursor: pointer; text-decoration: none; }
 .link:hover { text-decoration: underline; }
 
