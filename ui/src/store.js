@@ -1540,6 +1540,18 @@ export const requestWgConf = () => {
     wsConnection.send(JSON.stringify({ type: "GET_WG_CLIENT_CONF" }))
 }
 
+// LAN port of the backend's plain-HTTP certificate download (server/cert_server.py)
+export const certServerPort = ref(null)
+// Devices seen while the setup window watches: [{ ip, via, cert_downloaded, connected,
+// tls_ok, tls_untrusted, untrusted_host, ... }] — see server/bridge/device_watch.py
+export const deviceWatch = ref([])
+
+export const setDeviceWatch = (active) => {
+    deviceWatch.value = []
+    if (wsConnection?.readyState !== WebSocket.OPEN) return
+    wsConnection.send(JSON.stringify({ type: "DEVICE_WATCH", active }))
+}
+
 // Auto-update state
 export const updateInfo     = ref(null)   // { version, current, download_url, release_url }
 export const updateProgress = ref(null)   // 0-100 during download, null otherwise
@@ -1658,6 +1670,13 @@ export const initWebSocket = () => {
             }
             if ('mcp_command' in payload.data) mcpCommand.value = payload.data.mcp_command || null
             if (typeof payload.data.recording === 'boolean') isRecording.value = payload.data.recording
+            if (payload.data.cert_port) certServerPort.value = payload.data.cert_port
+        }
+        else if (payload.type === "CERT_SERVER") {
+            certServerPort.value = payload.data.port
+        }
+        else if (payload.type === "DEVICE_WATCH") {
+            deviceWatch.value = payload.data.devices
         }
         else if (payload.type === "ALERT") {
             alert(payload.message)

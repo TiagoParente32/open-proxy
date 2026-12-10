@@ -40,6 +40,11 @@ import {
     macosProxyActive,
     macosProxyLoading,
     toggleMacProxy,
+    certServerPort,
+    deviceWatch,
+    setDeviceWatch,
+    proxyHostFilterMode,
+    proxyAllowHosts,
 } from '../store.js'
 import { ref, watch, computed, nextTick } from 'vue'
 import QRCode from 'qrcode'
@@ -48,7 +53,7 @@ import {
     ShieldCheck, Smartphone, TabletSmartphone, MonitorSmartphone, Globe,
     RefreshCw, Download, RotateCcw, Power, CircleAlert, TriangleAlert, Info,
     CircleCheck, CircleX, LoaderCircle, ChevronsRight, Copy, Check, ChevronLeft,
-    ListOrdered, CodeXml, Lock, Wifi, Terminal, Compass,
+    ListOrdered, CodeXml, Lock, Wifi, Terminal, Compass, ChevronDown,
 } from '@lucide/vue'
 
 const selectedSerial = ref(null)
@@ -64,13 +69,15 @@ const qrCanvas   = ref(null)
 const localPort  = ref(51820)
 const wgCopied   = ref(false)
 
-// Chrome/Safari's "HTTPS-First" mode auto-upgrades http://mitm.it to https:// (it's a
-// public-looking hostname), which fails with a cert warning instead of the download page.
-// Private-network IPs are exempt from that upgrade, so we point the QR/instructions at
-// OpenProxy's own LAN IP instead (see main.py's second onboarding responder).
-const mitmCertUrl = computed(() => `http://${proxyIP.value}/`)
-const mitmQrCanvas = ref(null)
-const iosMitmQrCanvas = ref(null)
+// The QR codes point at the backend's own certificate listener (server/cert_server.py).
+// It's a real server on the LAN, so it loads before the phone's proxy is set and in VPN
+// Mode, where the tunnel doesn't carry traffic for this machine's own IP. Plain http on a
+// private IP is also exempt from Chrome/Safari's HTTPS-First upgrade, unlike http://mitm.it.
+// Until the listener reports its port, fall back to the onboarding page behind the proxy.
+const certUrl = computed(() => certServerPort.value
+  ? `http://${proxyIP.value}:${certServerPort.value}/openproxy-ca.crt`
+  : `http://${proxyIP.value}/`)
+const certQrCanvas = ref(null)
 
 const wgStatusLabel = computed(() => ({
   disabled: { text: 'Off',       cls: 'pill-off'      },
@@ -97,20 +104,6 @@ const copyWgConf = async () => {
   } catch {}
 }
 
-watch([isVpnVisible, wgClientConf, () => wgStatus.value], async () => {
-  if (!isVpnVisible.value || wgStatus.value !== 'ready' || !wgClientConf.value) return
-  await nextTick()
-  if (qrCanvas.value) {
-    try {
-      await QRCode.toCanvas(qrCanvas.value, wgClientConf.value, {
-        width: 200,
-        color: { dark: '#000000', light: '#ffffff' },
-        errorCorrectionLevel: 'M',
-      })
-    } catch (e) { console.error('[WG] QR failed:', e) }
-  }
-})
-
 watch(isVpnVisible, (visible) => {
   if (visible && wgEnabled.value) requestWgConf()
 })
@@ -120,26 +113,107 @@ watch([isVpnVisible, wgPort], ([visible]) => {
 })
 // ─────────────────────────────────────────────────────────────────────────────
 
-// True while a physical device's "Manual Proxy" tab is on screen —
-// used to (re)render the cert-install QR code only when it's actually visible.
-const isPhysicalDeviceManualVisible = computed(() =>
-  showDeviceSetupModal.value &&
-  (deviceSetupType.value === 'android_device' || deviceSetupType.value === 'ios_device') &&
-  activeTab.value === 'manual'
+// ── Guided setup (physical devices + VPN Mode) ──────────────────────────────
+// Each step holds its own instructions and ticks itself off from what the phone
+// actually does: the backend reports devices that fetch the cert, reach the proxy,
+// and complete or refuse HTTPS. In VPN Mode one phone shows up under two IPs (LAN
+// for the download, tunnel for traffic), so progress combines devices.
+const isPhysicalDevice = computed(() =>
+  deviceSetupType.value === 'android_device' || deviceSetupType.value === 'ios_device'
 )
+const showGuide = computed(() =>
+  deviceSetupType.value === 'vpn_mode' ||
+  (isPhysicalDevice.value && (activeTab.value === 'vpn' || activeTab.value === 'manual'))
+)
+watch(() => showDeviceSetupModal.value && (isPhysicalDevice.value || deviceSetupType.value === 'vpn_mode'),
+      (on) => setDeviceWatch(on))
 
-watch([isPhysicalDeviceManualVisible, deviceSetupType, mitmCertUrl], async ([visible]) => {
-  if (!visible) return
+// Which install instructions to show; the toolbar's VPN Mode entry doesn't know the phone.
+const platform = computed(() =>
+  deviceSetupType.value === 'android_device' ? 'android' : deviceSetupType.value === 'ios_device' ? 'ios' : 'any'
+)
+// With an allow list, mitmproxy passes every other host through untouched, so
+// only those hosts can show HTTPS working.
+const allowOnly = computed(() => proxyHostFilterMode.value === 'allow' && proxyAllowHosts.value.length > 0)
+
+const guideSteps = computed(() => {
+  const ds = deviceWatch.value
+  const cert = ds.find(d => d.cert_downloaded)
+  const conn = ds.filter(d => d.connected).sort((a, b) => b.last_seen - a.last_seen)[0]
+  const ok = ds.some(d => d.tls_ok)
+  const bad = ds.find(d => d.tls_untrusted)
+  const name = d => d.hostname || d.ip
+
+  const connected = (title, pendingSub) => ({
+    key: 'connect', title,
+    state: conn ? 'done' : 'pending',
+    sub: conn ? `Connected via ${conn.via === 'vpn' ? 'VPN Mode' : 'the Wi-Fi proxy'} from ${name(conn)}` : pendingSub,
+  })
+  const certStep = {
+    // Decrypted HTTPS means the cert is already on the phone, whenever it got there.
+    key: 'cert', title: 'Download the certificate',
+    state: cert || ok ? 'done' : 'pending',
+    sub: cert ? `Downloaded by ${name(cert)}` : ok ? 'Already installed on the phone' : 'Scan a QR code with the phone',
+  }
+  const trustStep = {
+    key: 'trust', title: 'Install & trust the certificate',
+    state: bad ? 'warn' : ok ? 'done' : 'pending',
+    sub: bad ? `${bad.untrusted_host || 'The phone'} rejected the certificate`
+      : ok ? 'HTTPS from the phone is being decrypted'
+      : 'Confirmed once HTTPS from the phone is decrypted',
+    // A rejection while other HTTPS works points at the app, not the phone.
+    appProblem: !!bad && ok,
+    host: bad?.untrusted_host,
+  }
+  return activeTab.value === 'manual'
+    ? [certStep, connected('Set the Wi-Fi proxy', 'Point the phone at this proxy'), trustStep]
+    : [connected('Connect with WireGuard', 'Scan the tunnel QR code in the WireGuard app'), certStep, trustStep]
+})
+const currentStep = computed(() => guideSteps.value.find(s => s.state !== 'done')?.key ?? null)
+const allDone = computed(() => currentStep.value === null)
+const doneDevice = computed(() => {
+  const d = deviceWatch.value.find(d => d.tls_ok)
+  return d ? (d.hostname || d.ip) : 'the phone'
+})
+
+// The current step is open unless the user opened another (or closed it).
+// Progress resets that choice, so the guide moves on by itself.
+const pickedStep = ref(null)
+const expandedStep = computed(() => pickedStep.value === null ? currentStep.value : pickedStep.value)
+watch([currentStep, activeTab], () => { pickedStep.value = null })
+const toggleStep = (key) => { pickedStep.value = expandedStep.value === key ? '' : key }
+
+// The QR canvases sit inside the guide's v-for, where Vue collects a template ref
+// into an array; at most one of each is rendered (only the open step has a body).
+const firstEl = (r) => Array.isArray(r.value) ? r.value[0] : r.value
+
+// Only one cert QR is on screen at a time: the guide's cert step.
+watch([showGuide, expandedStep, certUrl], async () => {
   await nextTick()
-  const canvas = deviceSetupType.value === 'android_device' ? mitmQrCanvas.value : iosMitmQrCanvas.value
+  const canvas = firstEl(certQrCanvas)
+  if (!canvas) return
+  try {
+    await QRCode.toCanvas(canvas, certUrl.value, {
+      width: 140,
+      color: { dark: '#000000', light: '#ffffff' },
+      errorCorrectionLevel: 'M',
+    })
+  } catch (e) { console.error('[cert QR] failed:', e) }
+})
+
+// Rendered inside the guide's Connect step, so it also redraws when that step opens.
+watch([isVpnVisible, wgClientConf, () => wgStatus.value, () => expandedStep.value], async () => {
+  if (!isVpnVisible.value || wgStatus.value !== 'ready' || !wgClientConf.value) return
+  await nextTick()
+  const canvas = firstEl(qrCanvas)
   if (canvas) {
     try {
-      await QRCode.toCanvas(canvas, mitmCertUrl.value, {
-        width: 140,
+      await QRCode.toCanvas(canvas, wgClientConf.value, {
+        width: 200,
         color: { dark: '#000000', light: '#ffffff' },
         errorCorrectionLevel: 'M',
       })
-    } catch (e) { console.error('[cert QR] failed:', e) }
+    } catch (e) { console.error('[WG] QR failed:', e) }
   }
 })
 
@@ -229,7 +303,7 @@ const initModal = ([open]) => {
     if (deviceSetupType.value === 'vpn_mode') {
         activeTab.value = 'vpn'
     } else if (deviceSetupType.value === 'android_device' || deviceSetupType.value === 'ios_device') {
-        activeTab.value = 'manual'
+        activeTab.value = 'vpn'
     } else if (deviceSetupType.value === 'browser') {
         activeTab.value = 'chrome'
     } else {
@@ -506,12 +580,12 @@ const footerInstallAll = computed(() => {
 
       <div v-if="deviceSetupType === 'android_device' || deviceSetupType === 'ios_device'" class="ds-tabs">
         <div class="seg">
-          <button class="seg-item" :class="{ active: activeTab === 'manual' }" @click="activeTab = 'manual'">
-            <Wifi :size="13" /> Manual Proxy
-          </button>
           <button class="seg-item" :class="{ active: activeTab === 'vpn' }" @click="activeTab = 'vpn'">
             <Lock :size="13" /> VPN Mode
             <span v-if="wgEnabled && wgStatus === 'ready'" class="ds-live-dot" />
+          </button>
+          <button class="seg-item" :class="{ active: activeTab === 'manual' }" @click="activeTab = 'manual'">
+            <Wifi :size="13" /> Manual Proxy
           </button>
         </div>
       </div>
@@ -766,154 +840,169 @@ const footerInstallAll = computed(() => {
         </template>
 
         <!-- ══════════════════════════════════════════════
-             MANUAL PROXY TAB  (android_device / ios_device)
+             GUIDED SETUP  (android_device / ios_device: VPN + Manual tabs; toolbar VPN Mode)
+             One step open at a time; each ticks itself off from what the phone does.
         ══════════════════════════════════════════════ -->
-        <template v-if="(deviceSetupType === 'android_device' || deviceSetupType === 'ios_device') && activeTab === 'manual'">
+        <template v-if="showGuide">
+          <div v-if="allDone" class="notice success ds-guide-done">
+            <CircleCheck :size="15" :stroke-width="2" />
+            <span><strong>All set.</strong> HTTPS from {{ doneDevice }} is being decrypted — its traffic shows up in the main window.</span>
+          </div>
 
-          <ol v-if="deviceSetupType === 'android_device'" class="howto">
-            <li>Ensure your phone and computer are on the <strong>same Wi-Fi network</strong>.</li>
-            <li>Go to <strong>Settings › Wi-Fi</strong>, tap the gear next to your network, set <strong>Proxy</strong> to <strong>Manual</strong>.</li>
-            <li>
-              Enter your proxy details:
-              <div class="form-group ds-kv">
-                <div v-for="r in [{ l: 'Hostname', v: proxyIP, k: 'and_dev_ip' }, { l: 'Port', v: proxyPort, k: 'and_dev_port' }]" :key="r.k" class="form-row">
-                  <span class="form-label">{{ r.l }}</span>
-                  <button class="ds-copy-val" :class="{ copied: copiedInfo === r.k }" @click="copyInfo(r.v, r.k)" title="Click to copy">
-                    <span>{{ r.v }}</span>
-                    <Check v-if="copiedInfo === r.k" :size="12" :stroke-width="2.5" />
-                    <Copy v-else :size="12" />
-                  </button>
-                </div>
-              </div>
-            </li>
-            <li>
-              Open the browser on your phone and navigate to <code class="ic">{{ mitmCertUrl }}</code> or scan the QR code as a shortcut — tap the <strong>Android</strong> button to download the certificate.
-              <div class="ds-qr-inline">
-                <div class="ds-qr-card"><canvas ref="mitmQrCanvas" /></div>
-                <span class="ds-qr-caption">Scan to open <code class="ic">{{ mitmCertUrl }}</code></span>
-              </div>
-            </li>
-            <li>Go to <strong>Settings › Security › Encryption &amp; Credentials › Install a certificate › CA Certificate</strong> and install the downloaded file.</li>
-          </ol>
-
-          <template v-if="deviceSetupType === 'ios_device'">
-            <ol class="howto">
-              <li>Ensure your iPhone and computer are on the <strong>same Wi-Fi network</strong>.</li>
-              <li>Go to <strong>Settings › Wi-Fi › (i) › Configure Proxy › Manual</strong>.</li>
-              <li>
-                Enter your proxy details:
-                <div class="form-group ds-kv">
-                  <div v-for="r in [{ l: 'Server', v: proxyIP, k: 'ios_dev_ip' }, { l: 'Port', v: proxyPort, k: 'ios_dev_port' }]" :key="r.k" class="form-row">
-                    <span class="form-label">{{ r.l }}</span>
-                    <button class="ds-copy-val" :class="{ copied: copiedInfo === r.k }" @click="copyInfo(r.v, r.k)" title="Click to copy">
-                      <span>{{ r.v }}</span>
-                      <Check v-if="copiedInfo === r.k" :size="12" :stroke-width="2.5" />
-                      <Copy v-else :size="12" />
-                    </button>
-                  </div>
-                </div>
-              </li>
-              <li>
-                Open Safari on your iPhone and go to <code class="ic">{{ mitmCertUrl }}</code> or scan the QR code as a shortcut — tap the <strong>iOS</strong> button to download the profile.
-                <div class="ds-qr-inline">
-                  <div class="ds-qr-card"><canvas ref="iosMitmQrCanvas" /></div>
-                  <span class="ds-qr-caption">Scan to open <code class="ic">{{ mitmCertUrl }}</code></span>
-                </div>
-              </li>
-              <li>Go to <strong>Settings › General › VPN &amp; Device Management</strong> and install the downloaded profile.</li>
-              <li><strong>Crucial:</strong> <strong>Settings › General › About › Certificate Trust Settings</strong> — toggle mitmproxy <strong>ON</strong>.</li>
-            </ol>
-            <div class="notice warning ds-gap-top">
-              <TriangleAlert :size="14" />
-              <span>Skipping Step 6 causes SSL errors on all HTTPS traffic — the cert must be explicitly trusted after installing.</span>
-            </div>
-          </template>
-        </template>
-
-        <!-- ══════════════════════════════════════════════
-             VPN MODE  (physical devices + toolbar shortcut)
-        ══════════════════════════════════════════════ -->
-        <template v-if="isVpnVisible">
-          <section class="form-section">
-            <div class="form-group">
-              <div class="form-row ds-tall">
-                <span class="form-label">
-                  WireGuard VPN Mode
-                  <span class="form-label-sub">Intercept traffic without manual proxy setup</span>
+          <ol class="ds-guide">
+            <li v-for="(st, i) in guideSteps" :key="st.key" class="ds-gstep"
+                :class="[`is-${st.state}`, { open: expandedStep === st.key, current: currentStep === st.key }]">
+              <button class="ds-gstep-head" :aria-expanded="expandedStep === st.key" @click="toggleStep(st.key)">
+                <span class="ds-gstep-mark">
+                  <Check v-if="st.state === 'done'" :size="12" :stroke-width="3" />
+                  <TriangleAlert v-else-if="st.state === 'warn'" :size="12" :stroke-width="2.5" />
+                  <template v-else>{{ i + 1 }}</template>
                 </span>
-                <div class="form-control">
-                  <LoaderCircle v-if="wgStatus === 'starting'" :size="14" class="spinning ds-accent" />
-                  <button class="switch ds-switch-btn" :class="{ on: wgEnabled }" :disabled="wgStatus === 'starting'"
-                          :aria-pressed="wgEnabled" :title="wgEnabled ? 'Turn VPN Mode off' : 'Turn VPN Mode on'"
-                          @click="onWgToggle" />
-                </div>
+                <span class="ds-gstep-titles">
+                  <span class="ds-gstep-title">{{ st.title }}</span>
+                  <span class="ds-gstep-sub">{{ st.sub }}</span>
+                </span>
+                <ChevronDown :size="14" :stroke-width="2.25" class="ds-gstep-chev" />
+              </button>
+
+              <div v-if="expandedStep === st.key" class="ds-gstep-body">
+
+                <!-- Connect: WireGuard -->
+                <template v-if="st.key === 'connect' && activeTab !== 'manual'">
+                  <div class="form-group">
+                    <div class="form-row">
+                      <span class="form-label">
+                        VPN Mode
+                        <span class="form-label-sub">Routes all of the phone's traffic here — no per-app proxy settings</span>
+                      </span>
+                      <div class="form-control">
+                        <LoaderCircle v-if="wgStatus === 'starting'" :size="14" class="spinning ds-accent" />
+                        <button class="switch ds-switch-btn" :class="{ on: wgEnabled }" :disabled="wgStatus === 'starting'"
+                                :aria-pressed="wgEnabled" :title="wgEnabled ? 'Turn VPN Mode off' : 'Turn VPN Mode on'"
+                                @click="onWgToggle" />
+                      </div>
+                    </div>
+                    <div v-if="!wgEnabled" class="form-row">
+                      <span class="form-label">WireGuard Port</span>
+                      <div class="form-control">
+                        <input class="input mono ds-port" type="number" v-model.number="localPort"
+                               min="1024" max="65535" placeholder="51820"
+                               @change="wgPort.value = localPort" />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div v-if="wgError" class="notice danger ds-gap-top">
+                    <CircleAlert :size="14" />
+                    <span>{{ wgError }}</span>
+                  </div>
+                  <div v-if="wgStatus === 'starting'" class="ds-starting">
+                    <LoaderCircle :size="16" :stroke-width="2.2" class="spinning" />
+                    <span>Starting WireGuard…</span>
+                  </div>
+
+                  <div v-if="wgEnabled && wgStatus === 'ready' && wgClientConf" class="ds-qr-inline ds-wg-qr">
+                    <div class="ds-qr-card"><canvas ref="qrCanvas" class="wg-qr-canvas" /></div>
+                    <ol class="howto ds-guide-howto">
+                      <li>Install the <strong>WireGuard</strong> app on the phone.</li>
+                      <li>Tap <strong>+</strong> › <strong>Scan from QR code</strong> and scan this code.</li>
+                      <li>Turn the tunnel <strong>on</strong>.</li>
+                    </ol>
+                  </div>
+                  <p v-else-if="!wgEnabled" class="form-hint">Turn VPN Mode on to get the tunnel QR code.</p>
+
+                  <details v-if="wgEnabled && wgStatus === 'ready' && wgClientConf" class="ds-details">
+                    <summary>Config file instead of the QR code</summary>
+                    <div class="ds-section-head ds-gap-top">
+                      <h3 class="form-section-title mono">wireguard.conf</h3>
+                      <button class="btn sm" :class="{ 'ds-copied': wgCopied }" @click="copyWgConf">
+                        <Check v-if="wgCopied" :size="12" :stroke-width="2.5" />
+                        <Copy v-else :size="12" />
+                        {{ wgCopied ? 'Copied!' : 'Copy' }}
+                      </button>
+                    </div>
+                    <pre class="code-block ds-conf">{{ wgClientConf }}</pre>
+                  </details>
+                </template>
+
+                <!-- Connect: Wi-Fi proxy -->
+                <template v-else-if="st.key === 'connect'">
+                  <p class="ds-guide-p">
+                    <template v-if="platform === 'ios'">On the iPhone, go to <strong>Settings › Wi-Fi › (i) › Configure Proxy › Manual</strong> and enter:</template>
+                    <template v-else>On the phone, go to <strong>Settings › Wi-Fi</strong>, tap the gear next to the network, set <strong>Proxy</strong> to <strong>Manual</strong> and enter:</template>
+                  </p>
+                  <div class="form-group ds-kv">
+                    <div v-for="r in [{ l: platform === 'ios' ? 'Server' : 'Hostname', v: proxyIP, k: 'dev_ip' }, { l: 'Port', v: proxyPort, k: 'dev_port' }]" :key="r.k" class="form-row">
+                      <span class="form-label">{{ r.l }}</span>
+                      <button class="ds-copy-val" :class="{ copied: copiedInfo === r.k }" @click="copyInfo(r.v, r.k)" title="Click to copy">
+                        <span>{{ r.v }}</span>
+                        <Check v-if="copiedInfo === r.k" :size="12" :stroke-width="2.5" />
+                        <Copy v-else :size="12" />
+                      </button>
+                    </div>
+                  </div>
+                  <p class="form-hint">The phone must be on the same Wi-Fi network as this Mac.</p>
+                </template>
+
+                <!-- Download the certificate -->
+                <template v-else-if="st.key === 'cert'">
+                  <div class="ds-qr-inline">
+                    <div class="ds-qr-card"><canvas ref="certQrCanvas" /></div>
+                    <div class="ds-guide-p">
+                      Scan with the phone's camera<template v-if="platform === 'ios'"> and allow the profile download</template>.
+                      <span class="ds-fine">Or open <code class="ic">{{ certUrl }}</code> in its browser. It works with or without the proxy set.</span>
+                    </div>
+                  </div>
+                </template>
+
+                <!-- Install & trust -->
+                <template v-else-if="st.key === 'trust'">
+                  <div v-if="st.state === 'warn'" class="notice warning ds-guide-warn">
+                    <TriangleAlert :size="14" />
+                    <span v-if="st.appProblem">
+                      Other HTTPS from the phone works, so the certificate is installed. The app talking to
+                      <strong>{{ st.host || 'that host' }}</strong> doesn't trust it: its debug build must trust
+                      user certificates (below), or it pins its certificate.
+                    </span>
+                    <span v-else>The phone doesn't trust the certificate yet. Finish the steps below.</span>
+                  </div>
+
+                  <ol class="howto ds-guide-howto">
+                    <template v-if="platform !== 'ios'">
+                      <li>
+                        <strong v-if="platform === 'any'">Android: </strong>
+                        <strong>Settings › Security › Encryption &amp; Credentials › Install a certificate › CA Certificate</strong>,
+                        then pick <code class="ic">openproxy-ca.crt</code> from Downloads.
+                      </li>
+                    </template>
+                    <template v-if="platform !== 'android'">
+                      <li><strong v-if="platform === 'any'">iOS: </strong><strong>Settings › General › VPN &amp; Device Management</strong> › install the downloaded profile.</li>
+                      <li><strong v-if="platform === 'any'">iOS: </strong><strong>Settings › General › About › Certificate Trust Settings</strong> › turn the certificate <strong>on</strong>. Without this, HTTPS still fails.</li>
+                    </template>
+                    <li>Open your app on the phone. This step completes when its HTTPS is decrypted.</li>
+                  </ol>
+
+                  <p v-if="allowOnly && st.state === 'pending'" class="form-hint">
+                    Only hosts in your capture filter are decrypted, so other apps and websites won't complete this step.
+                  </p>
+
+                  <details v-if="platform !== 'ios'" class="ds-details" :open="st.appProblem">
+                    <summary>Android apps: trust user certificates in debug builds</summary>
+                    <p class="form-hint">Since Android 7, apps ignore user-installed certificates unless they opt in. Add <code class="ic">res/xml/network_security_config.xml</code> and reference it from the manifest with <code class="ic">android:networkSecurityConfig="@xml/network_security_config"</code>.</p>
+                    <div class="ds-section-head ds-gap-top">
+                      <h3 class="form-section-title mono">network_security_config.xml</h3>
+                      <button class="btn sm" :class="{ 'ds-copied': copiedKey === 'nsc' }" @click="copyToClipboard(networkSecurityConfig, 'nsc')">
+                        <Check v-if="copiedKey === 'nsc'" :size="12" :stroke-width="2.5" />
+                        <Copy v-else :size="12" />
+                        {{ copiedKey === 'nsc' ? 'Copied!' : 'Copy' }}
+                      </button>
+                    </div>
+                    <pre class="code-block ds-code"><code v-html="nscHighlighted" /></pre>
+                  </details>
+                </template>
               </div>
-              <div v-if="!wgEnabled" class="form-row">
-                <span class="form-label">WireGuard Port</span>
-                <div class="form-control">
-                  <input class="input mono ds-port" type="number" v-model.number="localPort"
-                         min="1024" max="65535" placeholder="51820"
-                         @change="wgPort.value = localPort" />
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <div v-if="wgError" class="notice danger ds-gap-top">
-            <CircleAlert :size="14" />
-            <span>{{ wgError }}</span>
-          </div>
-
-          <div v-if="wgStatus === 'starting'" class="ds-starting">
-            <LoaderCircle :size="16" :stroke-width="2.2" class="spinning" />
-            <span>Starting WireGuard…</span>
-          </div>
-
-          <template v-if="wgEnabled && wgStatus === 'ready' && wgClientConf">
-            <div class="ds-qr-hero">
-              <div class="ds-qr-card lg"><canvas ref="qrCanvas" class="wg-qr-canvas" /></div>
-              <span class="ds-qr-caption">Scan with the WireGuard app to connect</span>
-            </div>
-
-            <section class="form-section">
-              <div class="ds-section-head">
-                <h3 class="form-section-title mono">wireguard.conf</h3>
-                <button class="btn sm" :class="{ 'ds-copied': wgCopied }" @click="copyWgConf">
-                  <Check v-if="wgCopied" :size="12" :stroke-width="2.5" />
-                  <Copy v-else :size="12" />
-                  {{ wgCopied ? 'Copied!' : 'Copy' }}
-                </button>
-              </div>
-              <pre class="code-block ds-conf">{{ wgClientConf }}</pre>
-            </section>
-
-            <section class="form-section">
-              <h3 class="form-section-title">Connect your device</h3>
-              <ol class="howto">
-                <li>Install the <strong>WireGuard</strong> app on your device.</li>
-                <li>Tap <strong>+</strong> → <strong>Create from QR code</strong> and scan above, <em>or</em> import the config file.</li>
-                <li>Activate the tunnel — all traffic will route through this proxy.</li>
-                <li>With the tunnel active, open a browser on the device and go to <code class="ic">http://mitm.it</code> to download the CA certificate needed to decrypt HTTPS traffic.</li>
-                <li>
-                  Install the certificate:
-                  <ul class="howto-sub">
-                    <li><strong>Android</strong> — tap the <strong>Android</strong> button on mitm.it, then go to <strong>Settings › Security › Encryption &amp; Credentials › Install a certificate › CA Certificate</strong> and install the downloaded file.</li>
-                    <li><strong>iOS</strong> — tap the <strong>iOS</strong> button on mitm.it to download the profile, install it via <strong>Settings › General › VPN &amp; Device Management</strong>, then enable it under <strong>Settings › General › About › Certificate Trust Settings</strong>.</li>
-                  </ul>
-                </li>
-              </ol>
-            </section>
-
-            <div class="notice warning ds-gap-top">
-              <TriangleAlert :size="14" />
-              <span>The certificate must be installed <strong>and</strong> trusted (on iOS) for HTTPS traffic to be decrypted — without it, secure sites will fail to load while VPN Mode is active.</span>
-            </div>
-          </template>
-
-          <div class="notice ds-gap-top">
-            <Info :size="14" />
-            <span>VPN Mode intercepts <strong>all</strong> device traffic — no manual proxy configuration needed per app. You'll still need to install the CA certificate from <code class="ic">http://mitm.it</code> to inspect HTTPS traffic.</span>
-          </div>
+            </li>
+          </ol>
         </template>
 
         <!-- ══════════════════════════════════════════════
@@ -982,7 +1071,7 @@ const footerInstallAll = computed(() => {
                   </div>
                 </div>
               </li>
-              <li>Open Safari and go to <code class="ic">{{ mitmCertUrl }}</code> — tap the <strong>iOS</strong> button to download the profile.</li>
+              <li>Open Safari and go to <code class="ic">{{ certUrl }}</code>, then allow the profile download.</li>
               <li>Go to <strong>Settings → General → VPN &amp; Device Management</strong> and install the downloaded profile.</li>
               <li><strong>Crucial:</strong> Go to <strong>Settings → General → About → Certificate Trust Settings</strong> and toggle the mitmproxy certificate <strong>ON</strong>.</li>
             </ol>
@@ -1011,7 +1100,7 @@ const footerInstallAll = computed(() => {
                 <span class="ds-fine">The special address <code class="ic">10.0.2.2</code> routes from the emulator to your Mac's localhost.</span>
               </li>
               <li>
-                Open the emulator browser and go to <code class="ic">{{ mitmCertUrl }}</code>, then tap the Android certificate download.
+                Open the emulator browser and go to <code class="ic">{{ certUrl }}</code> to download the certificate.
                 <div class="ds-or"><strong>Or</strong> skip the browser entirely — push the certificate straight to the device's Downloads folder:</div>
                 <div class="form-group ds-kv">
                   <div class="form-row">
@@ -1332,6 +1421,45 @@ export https_proxy=http://{{ proxyIP }}:{{ proxyPort }}</pre>
 
 /* VPN */
 .ds-tall { min-height: 54px; }
+
+/* Guided setup: one open step at a time */
+.ds-guide-done { margin-bottom: 12px; }
+.ds-guide { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ds-gstep { border-radius: 12px; background: var(--glass-hover); overflow: hidden; }
+.ds-gstep.open { box-shadow: inset 0 0 0 1px var(--border-subtle); }
+.ds-gstep-head {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 10px 12px; border: none; background: none; cursor: default;
+  font: inherit; color: var(--fg-primary); text-align: left;
+}
+.ds-gstep-mark {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 20px; height: 20px; border-radius: 50%;
+  font-size: 11px; font-weight: 700;
+  background: var(--glass-pressed); color: var(--fg-muted);
+}
+.ds-gstep.current .ds-gstep-mark { background: var(--accent); color: #fff; }
+.ds-gstep.is-done .ds-gstep-mark { background: var(--success); color: #fff; }
+.ds-gstep.is-warn .ds-gstep-mark { background: var(--warning); color: #fff; }
+.ds-gstep-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ds-gstep-title { font-size: 13px; font-weight: 600; }
+.ds-gstep.is-pending:not(.current) .ds-gstep-title { color: var(--fg-secondary); }
+.ds-gstep-sub { font-size: 11.5px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ds-gstep.is-warn .ds-gstep-sub { color: var(--warning); }
+.ds-gstep-chev { flex-shrink: 0; color: var(--fg-muted); transition: transform 0.15s; }
+.ds-gstep.open .ds-gstep-chev { transform: rotate(180deg); }
+.ds-gstep-body { padding: 2px 12px 14px 42px; font-size: 12.5px; line-height: 1.5; color: var(--fg-secondary); }
+.ds-gstep-body .form-group { background: var(--bg-input); }
+.ds-guide-p { margin: 0 0 8px; }
+.ds-guide-p .ds-fine { display: block; margin-top: 6px; }
+.ds-guide-howto { margin: 0; }
+.ds-guide-warn { margin-bottom: 10px; }
+.ds-gstep-body .ds-qr-inline { margin-top: 0; align-items: flex-start; }
+/* Below the VPN toggle group, so it needs its own space. */
+.ds-gstep-body .ds-wg-qr { margin-top: 14px; }
+.ds-details { margin-top: 10px; }
+.ds-details > summary { cursor: default; font-size: 12px; color: var(--accent); }
+.ds-details > summary:hover { text-decoration: underline; }
 .ds-switch-btn { border: none; padding: 0; }
 .ds-switch-btn:disabled { opacity: 0.5; }
 .ds-port { width: 96px; text-align: center; }
