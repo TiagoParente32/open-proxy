@@ -358,8 +358,8 @@ const statusInputValue = ref('')
 const statusDropdownOpen = ref(false)
 const statusHighlightIndex = ref(-1)
 
-// The suggestions are teleported to <body> (the sheet's backdrop-filter would
-// otherwise clip a fixed menu), so they're placed under the input by hand.
+// The suggestions are teleported to <body> (so the sheet's clipping can't
+// cut off the menu), so they're placed under the input by hand.
 const statusInputEl = ref(null)
 const statusMenuStyle = ref({})
 const placeStatusMenu = () => {
@@ -631,9 +631,8 @@ const browseFile = async () => {
           <div v-if="isAgentRule" class="notice warning ml-notice">
             <Bot :size="15" :stroke-width="2" />
             <span>
-              Installed by <strong>{{ agentLabel }}</strong>. Anything you change here is yours
-              from now on — it's re-applied on top of the agent's rule every time it reinstalls
-              this scenario, so its next run won't quietly undo your edit.
+              Installed by <strong>{{ agentLabel }}</strong>. Your edits here are kept — they're
+              re-applied whenever the agent reinstalls this scenario.
             </span>
           </div>
           <!-- Behaviour this editor can't express: say it rather than hide it,
@@ -641,69 +640,54 @@ const browseFile = async () => {
           <div v-if="ruleExtras" class="notice ml-notice">
             <Info :size="15" :stroke-width="2" />
             <span>
-              <strong>{{ ruleExtras }}.</strong>
-              The status and body below are the base response; the sequence was set by an agent
-              and can't be edited here.
+              <strong>{{ ruleExtras }}</strong> set by an agent; below is the base response.
             </span>
           </div>
 
-          <div class="form-section">
-            <div class="form-group">
-              <div class="form-row">
-                <span class="form-label">Name<span v-if="isOverridden('label')" class="badge accent ml-owned">Yours</span></span>
-                <div class="form-control">
-                  <input type="text" v-model="activeRule.label" class="input" placeholder="Optional — e.g. Get user profile" />
-                </div>
-              </div>
+          <!-- Two dense rows, no label column: the body editor is the point of
+               this pane. Edits the user owns on an agent rule get the accent bar. -->
+          <div class="ml-fields">
+            <div class="ml-fields-row">
+              <input type="text" v-model="activeRule.label" class="input ml-name"
+                     :class="{ 'ml-owned-input': isOverridden('label') }"
+                     placeholder="Name (optional)" title="Name" />
               <!-- Agent rules live outside the user's list, so they can't be grouped. -->
-              <div v-if="!isAgentRule" class="form-row">
-                <span class="form-label">Group</span>
-                <div class="form-control">
-                  <RuleGroupPicker :rule="activeRule" :ctl="groupsCtl" size="field" />
-                </div>
+              <div v-if="!isAgentRule" class="ml-group" title="Group">
+                <RuleGroupPicker :rule="activeRule" :ctl="groupsCtl" size="field" />
               </div>
-              <div class="form-row">
-                <span class="form-label">Request<span v-if="isOverridden('pattern')" class="badge accent ml-owned">Yours</span></span>
-                <div class="form-control">
-                  <select class="select ml-method-select" :class="`m-${(activeRule.method||'ANY').toLowerCase()}`"
-                          :value="activeRule.method || 'ANY'" title="Method"
-                          @change="selectMethod($event.target.value)">
-                    <option v-for="m in ['ANY', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']" :key="m" :value="m">{{ m }}</option>
-                  </select>
-                  <input type="text" v-model="activeRule.pattern" class="input mono"
-                         :class="{ 'ml-owned-input': isOverridden('pattern') }"
-                         placeholder="e.g. api.example.com/*" @input="syncPatternToParams" />
-                </div>
+              <div class="ml-status-field" title="Response status">
+                <input
+                  ref="statusInputEl"
+                  type="text"
+                  class="input mono ml-status-input"
+                  :class="[statusInputClass, { 'ml-owned-input': isOverridden('status') }]"
+                  :value="statusInputValue"
+                  @input="onStatusInput"
+                  @focus="onStatusFocus"
+                  @blur="onStatusBlur"
+                  @keydown="onStatusKeydown"
+                  autocomplete="off"
+                />
+                <span class="ml-status-text">{{ HTTP_STATUS_CODES.find(s => s.code === activeRule.status)?.label }}</span>
               </div>
-              <div class="form-row">
-                <span class="form-label">Response</span>
-                <div class="form-control ml-response">
-                  <span class="ml-inline-label">Status<span v-if="isOverridden('status')" class="badge accent ml-owned">Yours</span></span>
-                  <input
-                    ref="statusInputEl"
-                    type="text"
-                    class="input mono ml-status-input"
-                    :class="[statusInputClass, { 'ml-owned-input': isOverridden('status') }]"
-                    :value="statusInputValue"
-                    @input="onStatusInput"
-                    @focus="onStatusFocus"
-                    @blur="onStatusBlur"
-                    @keydown="onStatusKeydown"
-                    autocomplete="off"
-                  />
-                  <span class="ml-status-text">{{ HTTP_STATUS_CODES.find(s => s.code === activeRule.status)?.label }}</span>
-                  <span class="grow" />
-                  <span class="ml-inline-label">Delay<span v-if="isOverridden('delay_ms')" class="badge accent ml-owned">Yours</span></span>
-                  <div class="ml-delay">
-                    <input type="number" min="0" :max="MAX_DELAY_MS" step="50" placeholder="0"
-                           v-model.number="delayMs" class="input mono ml-delay-input"
-                           :class="{ 'ml-owned-input': isOverridden('delay_ms') }"
-                           title="Hold the mocked response this long before serving it, on top of any throttle"
-                           @blur="onDelayBlur" />
-                    <span class="ml-unit">ms</span>
-                  </div>
-                </div>
+              <div class="ml-delay">
+                <input type="number" min="0" :max="MAX_DELAY_MS" step="50" placeholder="0"
+                       v-model.number="delayMs" class="input mono ml-delay-input"
+                       :class="{ 'ml-owned-input': isOverridden('delay_ms') }"
+                       title="Delay: hold the mocked response this long before serving it, on top of any throttle"
+                       @blur="onDelayBlur" />
+                <span class="ml-unit">ms delay</span>
               </div>
+            </div>
+            <div class="ml-fields-row">
+              <select class="select ml-method-select" :class="`m-${(activeRule.method||'ANY').toLowerCase()}`"
+                      :value="activeRule.method || 'ANY'" title="Method"
+                      @change="selectMethod($event.target.value)">
+                <option v-for="m in ['ANY', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']" :key="m" :value="m">{{ m }}</option>
+              </select>
+              <input type="text" v-model="activeRule.pattern" class="input mono ml-pattern"
+                     :class="{ 'ml-owned-input': isOverridden('pattern') }"
+                     placeholder="URL pattern — e.g. api.example.com/*" title="URL pattern" @input="syncPatternToParams" />
             </div>
           </div>
 
@@ -938,25 +922,30 @@ const browseFile = async () => {
 .dlg-row.active .ml-agent-dot { background: #fff; }
 
 /* ---- editor ------------------------------------------------------------ */
-.ml-detail { gap: 12px; }
-.ml-detail > .form-section { margin-top: 0; }
-.ml-notice { flex-shrink: 0; }
+.ml-detail { gap: 8px; }
+.ml-notice { flex-shrink: 0; padding: 6px 10px; border-radius: 10px; font-size: 11.5px; line-height: 1.4; }
 
-.form-label { display: inline-flex; align-items: center; }
-.ml-owned { height: 15px; padding: 0 5px; margin-left: 6px; font-size: 9.5px; }
 .ml-owned-input { box-shadow: inset 3px 0 0 var(--accent); }
 .ml-owned-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); margin-left: 5px; }
 
-.ml-method-select { width: 104px; flex-shrink: 0; font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
+.ml-fields {
+  flex-shrink: 0; display: flex; flex-direction: column; gap: 6px;
+  padding: 6px; border-radius: 10px; background: var(--glass-hover);
+}
+.ml-fields-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ml-name { flex: 1 1 140px; min-width: 0; }
+.ml-group { flex: 0 1 150px; min-width: 90px; display: flex; }
+.ml-pattern { flex: 1; min-width: 0; }
+
+.ml-method-select { width: 96px; flex-shrink: 0; font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
 .ml-method-select option { color: var(--fg-primary); }
 .ml-method-select.m-any { color: var(--fg-secondary); }
 
-.ml-response { justify-content: flex-start; }
-.ml-inline-label { display: inline-flex; align-items: center; font-size: 12px; color: var(--fg-muted); flex-shrink: 0; }
-.ml-status-input { width: 64px; flex-shrink: 0; text-align: center; font-weight: 700; }
-.ml-status-text { font-size: 12px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ml-status-field { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
+.ml-status-input { width: 52px; flex-shrink: 0; text-align: center; font-weight: 700; }
+.ml-status-text { max-width: 110px; font-size: 12px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ml-delay { position: relative; flex-shrink: 0; }
-.ml-delay-input { width: 104px; padding-right: 28px; }
+.ml-delay-input { width: 108px; padding-right: 58px; }
 .ml-unit { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); font-size: 11.5px; color: var(--fg-muted); pointer-events: none; }
 
 .ml-tabbar { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
