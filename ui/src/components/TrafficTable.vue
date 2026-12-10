@@ -278,6 +278,7 @@ onUnmounted(() => {
 <template>
   <div class="traffic-layout">
     <div class="table-toolbar">
+      <FilterBar />
       <div class="search-scope-wrapper">
 
         <button ref="scopeTriggerRef" class="scope-trigger" @click.stop="openScopeMenu">
@@ -342,7 +343,6 @@ onUnmounted(() => {
           </div>
         </Teleport>
       </div>
-      <FilterBar />
     </div>
 
     <div class="table-container" ref="containerRef" @scroll.passive="onScroll">
@@ -441,10 +441,11 @@ onUnmounted(() => {
 }
 .jump-bottom-btn:hover { transform: translateX(-50%) translateY(-1px); }
 
-/* ── Search + filters row ── */
+/* ── Filters row, full-width search below ── */
 .table-toolbar {
-  display: flex; align-items: center; gap: 10px;
-  padding: 0 12px 8px;
+  display: flex; flex-direction: column; align-items: stretch; gap: 6px;
+  /* The pane clips overflow; leave room above for the focus rings. */
+  padding: 3px 12px 6px;
   background: var(--bg-main);
   flex-shrink: 0;
 }
@@ -452,7 +453,7 @@ onUnmounted(() => {
 .search-scope-wrapper {
   position: relative;
   display: flex; align-items: center;
-  width: clamp(200px, 26%, 320px); flex-shrink: 0;
+  flex-shrink: 0;
   height: 28px;
   border-radius: 14px;
   background: var(--glass-hover);

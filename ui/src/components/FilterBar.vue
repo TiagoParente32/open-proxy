@@ -108,6 +108,9 @@ const resetAll = () => {
   flex: 1; min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+  /* overflow-x also clips vertically: leave room for the active tab's shadow
+     without changing the bar's height. */
+  padding: 4px 3px; margin: -4px -3px;
 }
 .type-tabs::-webkit-scrollbar { display: none; }
 
