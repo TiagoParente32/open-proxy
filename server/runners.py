@@ -10,6 +10,7 @@ from mitmproxy.addons.onboardingapp import app as _onboarding_wsgi_app
 from server.constants import APP_VERSION
 from server.updater import check_for_updates
 from server import system_helpers
+from server.cert_server import run_cert_server_forever
 from server.system_helpers import _watch_local_ip
 
 # Global refs so background threads can reach the bridge and its event loop
@@ -148,6 +149,7 @@ def run_async_loop(bridge, proxy_port):
             run_ws_forever(bridge),
             _auto_check_update(bridge),
             _watch_local_ip(bridge),
+            run_cert_server_forever(bridge),
         )
 
     try:

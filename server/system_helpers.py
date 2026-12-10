@@ -170,6 +170,7 @@ async def _watch_local_ip(bridge):
                     "port": bridge.proxy_port,
                     "platform": sys.platform,
                     "mac_proxy_active": bridge.is_mac_proxy_set,
+                    "cert_port": bridge.cert_server_port,
                 })
         except Exception as e:
             print(f"[WARN] IP watch error: {e}")
