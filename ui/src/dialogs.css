@@ -11,8 +11,8 @@
   display: flex; align-items: center; justify-content: center;
   padding: 24px;
   background: var(--overlay-light);
-  -webkit-backdrop-filter: blur(6px) saturate(120%);
-  backdrop-filter: blur(6px) saturate(120%);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
 }
 
 .dlg {
@@ -25,10 +25,8 @@
   color: var(--fg-primary);
   font-size: 13px;
   text-align: left;
-  /* glass-strong */
-  background: var(--glass-bg-strong);
-  -webkit-backdrop-filter: blur(40px) saturate(190%);
-  backdrop-filter: blur(40px) saturate(190%);
+  /* Solid, not glass: the content behind a modal is only noise. */
+  background: var(--bg-modal);
   border: 0.5px solid var(--glass-edge);
   box-shadow: var(--glass-highlight), 0 24px 70px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.12);
 }
