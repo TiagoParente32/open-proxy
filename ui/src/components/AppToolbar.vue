@@ -88,7 +88,6 @@ const needsLightsSpacer = computed(() => isMac() && !sidebarVisible.value)
       <div class="cap-group glass">
         <button
           class="cap-btn icon-only rec-btn"
-          :class="isRecording ? 'is-rec' : 'is-paused'"
           @click="toggleRecording"
           :title="isRecording ? 'Pause Recording (⌘⇧R)' : 'Resume Recording (⌘⇧R)'"
         >
@@ -202,6 +201,9 @@ const needsLightsSpacer = computed(() => isMac() && !sidebarVisible.value)
   container-type: inline-size;
 }
 .toolbar.is-mac { -webkit-app-region: drag; }
+/* Capsules sit on the same surface as the filter row below, so keep their lift
+   tight: the full glass shadow bleeds a dark band onto it. */
+.toolbar .glass { box-shadow: var(--glass-highlight), var(--shadow-sm); }
 .lights-spacer { width: 68px; flex-shrink: 0; }
 
 .tb-left, .tb-right { display: flex; align-items: center; gap: 8px; flex: 1 1 0; }
@@ -213,8 +215,6 @@ const needsLightsSpacer = computed(() => isMac() && !sidebarVisible.value)
 .cap-btn.pulsing { animation: pulse 1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.5; } }
 
-.rec-btn.is-rec    { color: var(--error); }
-.rec-btn.is-paused { color: var(--success); }
 
 /* Tool buttons show their name next to the icon; it folds away when the toolbar is narrow */
 .cap-btn.labeled { padding: 0 10px 0 8px; }
@@ -240,8 +240,8 @@ const needsLightsSpacer = computed(() => isMac() && !sidebarVisible.value)
 .status-capsule:active { transform: scale(0.98); }
 .status-capsule.copied .sc-host { color: var(--success); }
 .rec-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--fg-placeholder); flex-shrink: 0; }
-.rec-dot.live { background: var(--error); box-shadow: 0 0 0 3px var(--error-muted); animation: rec 1.6s ease-in-out infinite; }
-@keyframes rec { 50% { box-shadow: 0 0 0 1px var(--error-muted); } }
+.rec-dot.live { background: var(--success); box-shadow: 0 0 0 3px var(--success-muted); animation: rec 1.6s ease-in-out infinite; }
+@keyframes rec { 50% { box-shadow: 0 0 0 1px var(--success-muted); } }
 .sc-state { font-weight: 600; color: var(--fg-primary); }
 .sc-sep { width: 1px; height: 12px; background: var(--border); flex-shrink: 0; }
 .sc-host { font-family: var(--font-mono); font-size: 11.5px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; }
