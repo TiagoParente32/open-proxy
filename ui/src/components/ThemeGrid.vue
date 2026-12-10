@@ -5,7 +5,7 @@ import { themes, applyTheme, currentThemeId } from '../composables/useTheme.js'
 // Preview tiles for every theme; picking one applies it straight away.
 // Shared by onboarding's first step and the Themes window.
 const previewOf = (id) => themes.find(th => th.id === id)?.preview
-const pvStyle = (p) => p ? { '--pv-bg': p.bg, '--pv-side': p.sidebar, '--pv-accent': p.accent } : null
+const pvStyle = (p) => p ? { '--pv-bg': p.bg, '--pv-side': p.sidebar, '--pv-accent': p.accent, ...(p.accent2 && { '--pv-accent2': p.accent2 }) } : null
 </script>
 
 <template>
@@ -59,7 +59,7 @@ const pvStyle = (p) => p ? { '--pv-bg': p.bg, '--pv-side': p.sidebar, '--pv-acce
   display: block; height: 5px; border-radius: 3px;
   background: color-mix(in srgb, var(--pv-bg) 80%, #8e8e93);
 }
-.tg-pv-main i:nth-child(3) { width: 70%; }
+.tg-pv-main i:nth-child(3) { width: 70%; background: var(--pv-accent2, color-mix(in srgb, var(--pv-bg) 80%, #8e8e93)); }
 .tg-pv-main i.acc { width: 55%; background: var(--pv-accent); }
 .tg-theme-name {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;

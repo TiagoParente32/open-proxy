@@ -10,6 +10,10 @@ import midnightTheme from '../themes/midnight.json'
 import oceanTheme from '../themes/ocean.json'
 import crimsonTheme from '../themes/crimson.json'
 import emberTheme from '../themes/ember.json'
+import neonTheme from '../themes/neon.json'
+import auroraTheme from '../themes/aurora.json'
+import sunsetTheme from '../themes/sunset.json'
+import bubblegumTheme from '../themes/bubblegum.json'
 
 // "System" follows the OS appearance and swaps between Light and Dark.
 const darkQuery = typeof window !== 'undefined' && window.matchMedia
@@ -27,6 +31,11 @@ const THEMES = [
   { ...oceanTheme,   preview: { bg: '#0f2035', accent: '#06b6d4', sidebar: '#132540' } },
   { ...crimsonTheme, preview: { bg: '#1a0c10', accent: '#e11d48', sidebar: '#200f13' } },
   { ...emberTheme,   preview: { bg: '#fafafa', accent: '#ff6c37', sidebar: '#e8e8e8' } },
+  // Two-tone themes: accent2 is the second colour they use for selection.
+  { ...neonTheme,      preview: { bg: '#1b1236', accent: '#e5338c', accent2: '#2ee6e6', sidebar: '#22173f' } },
+  { ...auroraTheme,    preview: { bg: '#0d1b22', accent: '#15946a', accent2: '#a78bfa', sidebar: '#11232b' } },
+  { ...sunsetTheme,    preview: { bg: '#fffaf3', accent: '#d9423c', accent2: '#0f8a87', sidebar: '#fdeedd' } },
+  { ...bubblegumTheme, preview: { bg: '#fdf7fb', accent: '#c2268f', accent2: '#0a75b0', sidebar: '#f8e7f2' } },
 ]
 
 export const themes = THEMES
