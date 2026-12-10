@@ -1,21 +1,18 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { syncProxyIgnoreHosts, sortOrder, disableCache, proxyHostFilterMode, proxyIgnoreHosts, proxyAllowHosts } from '../store.js'
-import { themes, applyTheme, currentThemeId } from '../composables/useTheme.js'
 import {
   Check, CircleCheck, TriangleAlert, Crosshair, Globe, Network, ListFilter,
   SlidersHorizontal, ArrowUp, ArrowDown, Plus, ArrowRight,
 } from '@lucide/vue'
 import DialogShell from './DialogShell.vue'
+import ThemeGrid from './ThemeGrid.vue'
 
 const props = defineProps({ appVersion: String, prefill: Boolean })
 const emit = defineEmits(['done'])
 
 const TOTAL_STEPS = 4
 const step = ref(1)
-
-const selectedTheme = ref(currentThemeId.value)
-const pickTheme = (id) => { selectedTheme.value = id; applyTheme(id) }
 
 const selected = ref(props.prefill ? proxyHostFilterMode.value : null)
 
@@ -104,8 +101,6 @@ defineExpose({ finish })
 const visibleSteps = computed(() => (selected.value === 'ignore' ? [1, 2, 4] : [1, 2, 3, 4]))
 
 // Mini-window previews. "System" is drawn half Light / half Dark.
-const previewOf = (id) => themes.find(th => th.id === id)?.preview
-const pvStyle = (p) => p ? { '--pv-bg': p.bg, '--pv-side': p.sidebar, '--pv-accent': p.accent } : null
 
 const STEP_HEADERS = {
   2: { icon: Network,           title: 'Choose an interception mode', subtitle: 'How would you like to intercept traffic?' },
@@ -139,28 +134,7 @@ const header = computed(() => STEP_HEADERS[step.value])
 
     <div class="ob-body">
       <!-- ── STEP 1: Choose theme ── -->
-      <div v-if="step === 1" class="ob-theme-grid">
-        <button
-          v-for="theme in themes"
-          :key="theme.id"
-          type="button"
-          class="card selectable ob-theme"
-          :class="{ active: selectedTheme === theme.id }"
-          @click="pickTheme(theme.id)"
-        >
-          <div class="ob-pv-frame">
-            <template v-if="theme.auto">
-              <div class="ob-pv" :style="pvStyle(previewOf('light'))"><span class="ob-pv-side" /><span class="ob-pv-main"><i /><i class="acc" /><i /></span></div>
-              <div class="ob-pv ob-pv-right" :style="pvStyle(previewOf('dark'))"><span class="ob-pv-side" /><span class="ob-pv-main"><i /><i class="acc" /><i /></span></div>
-            </template>
-            <div v-else class="ob-pv" :style="pvStyle(theme.preview)"><span class="ob-pv-side" /><span class="ob-pv-main"><i /><i class="acc" /><i /></span></div>
-          </div>
-          <span class="ob-theme-name">
-            {{ theme.name }}
-            <CircleCheck v-if="selectedTheme === theme.id" :size="13" :stroke-width="2.25" class="ob-check-inline" />
-          </span>
-        </button>
-      </div>
+      <ThemeGrid v-if="step === 1" />
 
       <!-- ── STEP 2: Intercept mode ── -->
       <template v-else-if="step === 2">
@@ -285,38 +259,6 @@ const header = computed(() => STEP_HEADERS[step.value])
 .ob-center { text-align: center; margin-top: 14px; }
 .ob-center strong { color: var(--fg-secondary); font-weight: 600; }
 
-/* Step 1 — theme tiles */
-.ob-theme-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
-.ob-theme {
-  width: calc((100% - 30px) / 4);
-  display: flex; flex-direction: column; align-items: stretch; gap: 8px;
-  padding: 8px 8px 9px; border: none; font: inherit; color: inherit; text-align: center;
-}
-.ob-pv-frame {
-  position: relative; height: 70px; border-radius: 8px; overflow: hidden;
-  box-shadow: 0 0 0 0.5px var(--border), 0 1px 3px rgba(0, 0, 0, 0.12);
-}
-.ob-pv { position: absolute; inset: 0; display: flex; background: var(--pv-bg); }
-.ob-pv-right { clip-path: inset(0 0 0 50%); }
-.ob-pv-side { width: 30%; background: var(--pv-side); position: relative; }
-/* traffic lights */
-.ob-pv-side::before {
-  content: ''; position: absolute; top: 6px; left: 6px;
-  width: 4px; height: 4px; border-radius: 50%;
-  background: #ff5f57; box-shadow: 6px 0 0 #febc2e, 12px 0 0 #28c840;
-}
-.ob-pv-main { flex: 1; display: flex; flex-direction: column; gap: 5px; padding: 18px 8px 0; }
-.ob-pv-main i {
-  display: block; height: 5px; border-radius: 3px;
-  background: color-mix(in srgb, var(--pv-bg) 80%, #8e8e93);
-}
-.ob-pv-main i:nth-child(3) { width: 70%; }
-.ob-pv-main i.acc { width: 55%; background: var(--pv-accent); }
-.ob-theme-name {
-  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  font-size: 12px; font-weight: 600; color: var(--fg-primary);
-}
-.ob-check-inline { color: var(--accent); }
 
 /* Selectable option cards */
 .ob-cards { display: flex; gap: 12px; }

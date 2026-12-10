@@ -81,6 +81,8 @@ const MENUS = [
           { label: 'Ocean',    action: () => applyTheme('ocean'),    checked: () => currentThemeId.value === 'ocean' },
           { label: 'Crimson',  action: () => applyTheme('crimson'),  checked: () => currentThemeId.value === 'crimson' },
           { label: 'Ember',    action: () => applyTheme('ember'),    checked: () => currentThemeId.value === 'ember' },
+          { type: 'separator' },
+          { label: 'Choose Theme…', action: () => op()?.openThemes() },
         ],
       },
       {

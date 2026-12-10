@@ -465,6 +465,8 @@ function setupMenu () {
             { label: 'Ocean',    type: 'radio', checked: currentTheme === 'ocean',    click: () => setTheme('ocean') },
             { label: 'Crimson',  type: 'radio', checked: currentTheme === 'crimson',  click: () => setTheme('crimson') },
             { label: 'Ember',    type: 'radio', checked: currentTheme === 'ember',    click: () => setTheme('ember') },
+            { type: 'separator' },
+            { label: 'Choose Theme…', click: () => win?.webContents.executeJavaScript('window.__op?.openThemes()') },
           ],
         },
         {

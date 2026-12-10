@@ -28,6 +28,7 @@ import ProgressOverlay from './components/ProgressOverlay.vue'
 import IgnoreHostsModal from './components/IgnoreHostsModal.vue'
 import OnboardingModal from './components/OnboardingModal.vue'
 import KeyboardShortcutsModal from './components/KeyboardShortcutsModal.vue'
+import ThemesModal from './components/ThemesModal.vue'
 import OsProxyWarningModal from './components/OsProxyWarningModal.vue'
 import CertTrustModal from './components/CertTrustModal.vue'
 import AgentActivityBanner from './components/AgentActivityBanner.vue'
@@ -145,6 +146,7 @@ onMounted(() => {
     importHostFilter: () => importHostFilter(),
     focusSearch:      () => document.dispatchEvent(new CustomEvent('openproxy:focus-search')),
     openShortcuts:    () => { showShortcutsModal.value = true },
+    openThemes:       () => { closeAllModals(); showThemesModal.value = true },
     showOnboarding:   () => { closeAllModals(); showOnboardingModal.value = true },
   }
 
@@ -168,6 +170,7 @@ onMounted(() => {
     else if (e.key === 'Escape') {
       // Close the topmost open modal first
       if      (showShortcutsModal.value)    showShortcutsModal.value    = false
+      else if (showThemesModal.value)       showThemesModal.value       = false
       else if (showOnboardingModal.value)   onboardingModalRef.value ? onboardingModalRef.value.finish() : (showOnboardingModal.value = false)
       else if (showIgnoreHostsModal.value)  showIgnoreHostsModal.value  = false
       else if (showScriptingModal.value)    showScriptingModal.value    = false
@@ -197,6 +200,7 @@ const showUpdateModal = computed(() =>
 
 const showAboutModal  = ref(false)
 const showShortcutsModal = ref(false)
+const showThemesModal = ref(false)
 
 // The onboarding flow was introduced in this app version. It should appear:
 //  1. On a brand-new install (no local data at all), or
@@ -606,6 +610,7 @@ const openBreakpointModalFromContext = () => {
     <IgnoreHostsModal :show="showIgnoreHostsModal" @close="showIgnoreHostsModal = false" />
     <OnboardingModal v-if="showOnboardingModal" ref="onboardingModalRef" :app-version="appVersion" :prefill="onboardingPrefill" @done="showOnboardingModal = false" />
     <KeyboardShortcutsModal v-if="showShortcutsModal" @close="showShortcutsModal = false" />
+    <ThemesModal v-if="showThemesModal" @close="showThemesModal = false" />
   </div>
 </template>
 
