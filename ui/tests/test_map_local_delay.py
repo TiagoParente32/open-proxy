@@ -25,7 +25,7 @@ def mock(i, label, **extra):
 
 RULES = [mock(1, "slow", delay_ms=1200), mock(2, "fast")]
 
-DELAY_INPUT = "$$('.pm-delay-input').find(vis)"
+DELAY_INPUT = "$$('.ml-delay-input').find(vis)"
 
 
 async def delay_value(page):
@@ -40,7 +40,8 @@ async def set_delay(page, value):
 async def badges(page):
     """The '+N ms' badges in the sidebar, top to bottom, '' for rows without one."""
     return await page.h("""
-      return $$('.pm-rule-item').filter(vis).map(e => (e.querySelector('.pm-extra')?.textContent || '').trim());""")
+      return $$('.ml-row').filter(vis).map(e =>
+        [...e.querySelectorAll('.ml-tag')].map(t => t.textContent.trim()).find(t => t.endsWith(' ms')) || '');""")
 
 
 async def rules_in_storage(page):
@@ -48,7 +49,7 @@ async def rules_in_storage(page):
 
 
 async def select_rule(page, label):
-    await page.h(f"$$('.pm-rule-item').find(e => vis(e) && e.textContent.includes({json.dumps(label)})).click(); return 1;")
+    await page.h(f"$$('.ml-row').find(e => vis(e) && e.textContent.includes({json.dumps(label)})).click(); return 1;")
     await asyncio.sleep(0.2)
 
 
@@ -115,8 +116,9 @@ async def main():
         check("agent mock starts with an empty box", await delay_value(page) == "", await delay_value(page))
         await set_delay(page, "800")
         await asyncio.sleep(1.0)  # the override is debounced before it's sent
-        check("the Delay label is marked as yours",
-              await page.h("return !!$$('.pm-routing-label').find(e => vis(e) && e.textContent.includes('Delay') && e.querySelector('.pm-owned'));"))
+        # Fields the user owns on an agent rule carry the accent bar.
+        check("the Delay field is marked as yours",
+              await page.h("return !!$$('.ml-delay-input').find(e => vis(e) && e.classList.contains('ml-owned-input'));"))
         flow, el = await timed_send(c, "http://example.com/ui-delay/agent")
         check("the agent's mock is now held back", flow.get("status") == 200 and el >= 0.7, f"{flow.get('status')} in {el:.2f}s")
         check("the user's rules are untouched",

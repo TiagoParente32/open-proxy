@@ -54,9 +54,11 @@ const $$ = s => [...document.querySelectorAll(s)];
 const vis = e => !!e && e.offsetParent !== null;
 const byText = (s, t) => $$(s).find(e => vis(e) && e.textContent.trim() === t);
 const setVal = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); };
-const pill = t => $$('button.secondary-pill').find(b => b.textContent.trim() === t);
-const pillState = t => { const b = pill(t); return !b ? 'missing' : b.classList.contains('agent-active') ? 'YELLOW' : b.classList.contains('script-active') ? 'BLUE' : 'plain'; };
-const modalOpen = () => $$('.pm-header, .pm-sidebar-header, .modal-header').some(vis);
+// Toolbar tool buttons, by their label. 'warn' = an agent owns it (yellow), 'on' = the user's rules are live (blue).
+const pill = t => $$('button.cap-btn.labeled').find(b => b.querySelector('.cap-label')?.textContent.trim() === t);
+const pillState = t => { const b = pill(t); return !b ? 'missing' : b.classList.contains('warn') ? 'YELLOW' : b.classList.contains('on') ? 'BLUE' : 'plain'; };
+// Every dialog renders as a .dlg sheet inside a fixed .dlg-overlay (DialogShell.vue).
+const modalOpen = () => $$('.dlg').some(vis);
 // A hidden or occluded window renders no frames, so CSS transitions never
 // finish and getComputedStyle keeps returning their start value. Cancelling
 // the transition jumps the element to its final colours.
@@ -126,10 +128,10 @@ class Page:
 
     async def toolbar(self):
         return await self.h("""
-          const thr = $$('button.secondary-pill').find(b => /Throttle|3G/.test(b.textContent));
+          const thr = $$('button.sb-item').find(b => b.title === 'Network throttling');
           return {mapLocal: pillState('Map Local'), mapRemote: pillState('Map Remote'),
                   throttle: thr ? thr.textContent.trim() : null,
-                  recording: document.querySelector('[title*=Intercepting]')?.title,
+                  recording: document.querySelector('.rec-btn')?.title,
                   banner: (document.querySelector('.agent-bar')?.innerText || '').replace(/\\s+/g, ' ')};""")
 
     async def get_storage(self, key):
