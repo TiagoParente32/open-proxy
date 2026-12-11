@@ -1367,7 +1367,6 @@ export https_proxy=http://{{ proxyIP }}:{{ proxyPort }}</pre>
   background: var(--accent-muted); color: var(--accent);
 }
 .howto strong { color: var(--fg-primary); font-weight: 600; }
-.howto-sub { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
 
 .ds-intro { margin: 0 0 16px; font-size: 12.5px; line-height: 1.6; color: var(--fg-muted); }
 .ds-intro strong { color: var(--fg-primary); }
@@ -1415,12 +1414,9 @@ export https_proxy=http://{{ proxyIP }}:{{ proxyPort }}</pre>
 .ds-qr-card.lg { padding: 10px; border-radius: 18px; }
 .ds-qr-card canvas { display: block; }
 .ds-qr-inline { display: flex; align-items: center; gap: 14px; margin-top: 10px; }
-.ds-qr-hero { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 18px 0 4px; }
-.ds-qr-caption { font-size: 11.5px; color: var(--fg-muted); }
 .wg-qr-canvas { width: 180px; height: 180px; image-rendering: pixelated; }
 
 /* VPN */
-.ds-tall { min-height: 54px; }
 
 /* Guided setup: one open step at a time */
 .ds-guide-done { margin-bottom: 12px; }
