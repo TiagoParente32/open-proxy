@@ -72,6 +72,14 @@ let toolbarVisibility = {
 // theme's real colours with every theme change (useTheme.js); this is only
 // what the window starts with, matching its initial backgroundColor.
 const TITLEBAR_HEIGHT = 30
+
+// View › Theme entries. The renderer owns the theme list (useTheme.js) and
+// sends it on startup; until then the menu offers the built-in three.
+let themeList = [
+  { id: 'system', name: 'System', group: 'standard' },
+  { id: 'light',  name: 'Light',  group: 'standard' },
+  { id: 'dark',   name: 'Dark',   group: 'standard' },
+]
 const initialOverlay = () => nativeTheme.shouldUseDarkColors
   ? { color: '#1e1e1e', symbolColor: '#8c8c8c' }
   : { color: '#ffffff', symbolColor: '#808080' }
@@ -248,6 +256,13 @@ function setupIPC () {
       win.setTitleBarOverlay({ ...overlay, height: TITLEBAR_HEIGHT })
     }
     setupMenu()
+  })
+
+  ipcMain.on('theme:list', (_e, list) => {
+    if (Array.isArray(list) && list.length) {
+      themeList = list
+      setupMenu()
+    }
   })
 
   ipcMain.on('toolbar:syncToMain', (_e, vis) => {
@@ -457,19 +472,10 @@ function setupMenu () {
         {
           label: 'Theme',
           submenu: [
-            { label: 'System',   type: 'radio', checked: currentTheme === 'system',   click: () => setTheme('system') },
-            { label: 'Light',    type: 'radio', checked: currentTheme === 'light',    click: () => setTheme('light') },
-            { label: 'Dark',     type: 'radio', checked: currentTheme === 'dark',     click: () => setTheme('dark') },
-            { type: 'separator' },
-            { label: 'Midnight', type: 'radio', checked: currentTheme === 'midnight', click: () => setTheme('midnight') },
-            { label: 'Ocean',    type: 'radio', checked: currentTheme === 'ocean',    click: () => setTheme('ocean') },
-            { label: 'Crimson',  type: 'radio', checked: currentTheme === 'crimson',  click: () => setTheme('crimson') },
-            { label: 'Ember',    type: 'radio', checked: currentTheme === 'ember',    click: () => setTheme('ember') },
-            { type: 'separator' },
-            { label: 'Neon',      type: 'radio', checked: currentTheme === 'neon',      click: () => setTheme('neon') },
-            { label: 'Aurora',    type: 'radio', checked: currentTheme === 'aurora',    click: () => setTheme('aurora') },
-            { label: 'Sunset',    type: 'radio', checked: currentTheme === 'sunset',    click: () => setTheme('sunset') },
-            { label: 'Bubblegum', type: 'radio', checked: currentTheme === 'bubblegum', click: () => setTheme('bubblegum') },
+            ...themeList.flatMap((th, i) => [
+              ...(i && th.group !== themeList[i - 1].group ? [{ type: 'separator' }] : []),
+              { label: th.name, type: 'radio', checked: currentTheme === th.id, click: () => setTheme(th.id) },
+            ]),
             { type: 'separator' },
             { label: 'Choose Theme…', click: () => win?.webContents.executeJavaScript('window.__op?.openThemes()') },
           ],

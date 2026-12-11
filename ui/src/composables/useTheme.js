@@ -23,19 +23,21 @@ const systemDark = ref(darkQuery ? darkQuery.matches : true)
 
 const isMacPlatform = () => window.electronAPI?.platform === 'darwin'
 
+// The one list of themes. `group` sections the View › Theme menus (native and
+// title bar): consecutive themes with the same group share a section.
 const THEMES = [
-  { id: 'system', name: 'System', auto: true, preview: { bg: '#ffffff', accent: '#007aff', sidebar: '#1e1e1e' } },
-  { ...lightTheme,   preview: { bg: '#ffffff', accent: '#007aff', sidebar: '#ececec' } },
-  { ...darkTheme,    preview: { bg: '#1e1e1e', accent: '#0a84ff', sidebar: '#2c2c2e' } },
-  { ...midnightTheme,preview: { bg: '#0d1117', accent: '#58a6ff', sidebar: '#161b22' } },
-  { ...oceanTheme,   preview: { bg: '#0f2035', accent: '#06b6d4', sidebar: '#132540' } },
-  { ...crimsonTheme, preview: { bg: '#1a0c10', accent: '#e11d48', sidebar: '#200f13' } },
-  { ...emberTheme,   preview: { bg: '#fafafa', accent: '#ff6c37', sidebar: '#e8e8e8' } },
+  { id: 'system', name: 'System', auto: true, group: 'standard', preview: { bg: '#ffffff', accent: '#007aff', sidebar: '#1e1e1e' } },
+  { ...lightTheme,     group: 'standard', preview: { bg: '#ffffff', accent: '#007aff', sidebar: '#ececec' } },
+  { ...darkTheme,      group: 'standard', preview: { bg: '#1e1e1e', accent: '#0a84ff', sidebar: '#2c2c2e' } },
+  { ...midnightTheme,  group: 'tinted',   preview: { bg: '#0d1117', accent: '#58a6ff', sidebar: '#161b22' } },
+  { ...oceanTheme,     group: 'tinted',   preview: { bg: '#0f2035', accent: '#06b6d4', sidebar: '#132540' } },
+  { ...crimsonTheme,   group: 'tinted',   preview: { bg: '#1a0c10', accent: '#e11d48', sidebar: '#200f13' } },
+  { ...emberTheme,     group: 'tinted',   preview: { bg: '#fafafa', accent: '#ff6c37', sidebar: '#e8e8e8' } },
   // Two-tone themes: accent2 is the second colour they use for selection.
-  { ...neonTheme,      preview: { bg: '#1b1236', accent: '#e5338c', accent2: '#2ee6e6', sidebar: '#22173f' } },
-  { ...auroraTheme,    preview: { bg: '#0d1b22', accent: '#15946a', accent2: '#a78bfa', sidebar: '#11232b' } },
-  { ...sunsetTheme,    preview: { bg: '#fffaf3', accent: '#d9423c', accent2: '#0f8a87', sidebar: '#fdeedd' } },
-  { ...bubblegumTheme, preview: { bg: '#fdf7fb', accent: '#c2268f', accent2: '#0a75b0', sidebar: '#f8e7f2' } },
+  { ...neonTheme,      group: 'two-tone', preview: { bg: '#1b1236', accent: '#e5338c', accent2: '#2ee6e6', sidebar: '#22173f' } },
+  { ...auroraTheme,    group: 'two-tone', preview: { bg: '#0d1b22', accent: '#15946a', accent2: '#a78bfa', sidebar: '#11232b' } },
+  { ...sunsetTheme,    group: 'two-tone', preview: { bg: '#fffaf3', accent: '#d9423c', accent2: '#0f8a87', sidebar: '#fdeedd' } },
+  { ...bubblegumTheme, group: 'two-tone', preview: { bg: '#fdf7fb', accent: '#c2268f', accent2: '#0a75b0', sidebar: '#f8e7f2' } },
 ]
 
 export const themes = THEMES
@@ -168,6 +170,9 @@ function migrateTheme() {
 
 export function initTheme() {
   migrateTheme()
+  // The native menu lives in the main process, which doesn't ship the theme
+  // files: hand it the list to build View › Theme from.
+  window.electronAPI?.themesSync?.(THEMES.map(({ id, name, group }) => ({ id, name, group })))
   const saved = localStorage.getItem('openproxy-theme') || DEFAULT_THEME
   applyTheme(saved)
   // Re-apply the System theme when the OS switches between light and dark

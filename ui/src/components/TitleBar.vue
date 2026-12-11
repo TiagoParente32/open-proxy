@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted, onUnmounted } from 'vue'
 import { disableCache, toolbarVisibility, macosProxyActive, proxyHttp2, proxyUpstreamCert, proxyHostFilterMode } from '../store.js'
-import { currentThemeId, applyTheme } from '../composables/useTheme.js'
+import { themes, currentThemeId, applyTheme } from '../composables/useTheme.js'
 
 const isMac   = () => window.electronAPI?.platform === 'darwin'
 const isLinux = () => window.electronAPI?.platform === 'linux'
@@ -73,19 +73,10 @@ const MENUS = [
       {
         label: 'Theme',
         submenu: [
-          { label: 'System',   action: () => applyTheme('system'),   checked: () => currentThemeId.value === 'system' },
-          { label: 'Light',    action: () => applyTheme('light'),    checked: () => currentThemeId.value === 'light' },
-          { label: 'Dark',     action: () => applyTheme('dark'),     checked: () => currentThemeId.value === 'dark' },
-          { type: 'separator' },
-          { label: 'Midnight', action: () => applyTheme('midnight'), checked: () => currentThemeId.value === 'midnight' },
-          { label: 'Ocean',    action: () => applyTheme('ocean'),    checked: () => currentThemeId.value === 'ocean' },
-          { label: 'Crimson',  action: () => applyTheme('crimson'),  checked: () => currentThemeId.value === 'crimson' },
-          { label: 'Ember',    action: () => applyTheme('ember'),    checked: () => currentThemeId.value === 'ember' },
-          { type: 'separator' },
-          { label: 'Neon',      action: () => applyTheme('neon'),      checked: () => currentThemeId.value === 'neon' },
-          { label: 'Aurora',    action: () => applyTheme('aurora'),    checked: () => currentThemeId.value === 'aurora' },
-          { label: 'Sunset',    action: () => applyTheme('sunset'),    checked: () => currentThemeId.value === 'sunset' },
-          { label: 'Bubblegum', action: () => applyTheme('bubblegum'), checked: () => currentThemeId.value === 'bubblegum' },
+          ...themes.flatMap((th, i) => [
+            ...(i && th.group !== themes[i - 1].group ? [{ type: 'separator' }] : []),
+            { label: th.name, action: () => applyTheme(th.id), checked: () => currentThemeId.value === th.id },
+          ]),
           { type: 'separator' },
           { label: 'Choose Theme…', action: () => op()?.openThemes() },
         ],

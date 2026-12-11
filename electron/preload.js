@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onSetTheme:       (cb)         => ipcRenderer.on('theme:set', (_e, id) => cb(id)),
   onMaximizeChange: (cb)         => ipcRenderer.on('window:maximized', (_e, v) => cb(v)),
   toolbarSyncToMain: (vis)       => ipcRenderer.send('toolbar:syncToMain', vis),
+  themesSync:       (list)       => ipcRenderer.send('theme:list', list),
   onToolbarSet:     (cb)         => ipcRenderer.on('toolbar:set', (_e, vis) => cb(vis)),
   selectFile:          (opts) => ipcRenderer.invoke('dialog:selectFile', opts),
   onResetPreferences:  (cb)   => ipcRenderer.on('prefs:reset', () => cb()),
