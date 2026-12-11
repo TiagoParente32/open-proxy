@@ -16,7 +16,11 @@ import BreakpointHit from './components/BreakpointHit.vue'
 import BreakpointsModal from './components/BreakpointsModal.vue'
 import ComposeModal from './components/ComposeModal.vue'
 import MapRemoteModal from './components/MapRemoteModal.vue'
-import FilterBar from './components/FilterBar.vue'
+import StatusBar from './components/StatusBar.vue'
+import { sidebarVisible, toggleSidebar } from './composables/useLayout.js'
+import {
+  RotateCw, SquarePen, Link, Terminal, Star, Pin, FileSymlink, ArrowLeftRight, CircleDot,
+} from '@lucide/vue'
 import HighlightModal from './components/HighlightModal.vue'
 import DeviceSetupModal from './components/DeviceSetupModal.vue'
 import ScriptingModal from './components/ScriptingModal.vue'
@@ -24,10 +28,13 @@ import ProgressOverlay from './components/ProgressOverlay.vue'
 import IgnoreHostsModal from './components/IgnoreHostsModal.vue'
 import OnboardingModal from './components/OnboardingModal.vue'
 import KeyboardShortcutsModal from './components/KeyboardShortcutsModal.vue'
+import ThemesModal from './components/ThemesModal.vue'
 import OsProxyWarningModal from './components/OsProxyWarningModal.vue'
 import CertTrustModal from './components/CertTrustModal.vue'
 import AgentActivityBanner from './components/AgentActivityBanner.vue'
 import McpSetupModal from './components/McpSetupModal.vue'
+import DialogShell from './components/DialogShell.vue'
+import { CircleArrowUp, CircleArrowDown, CircleCheck, TriangleAlert, ArrowRight, ExternalLink } from '@lucide/vue'
 // Import just the logic needed for the top-level app overlay (WebSockets & Context Menu)
 import {
   initWebSocket,
@@ -139,6 +146,7 @@ onMounted(() => {
     importHostFilter: () => importHostFilter(),
     focusSearch:      () => document.dispatchEvent(new CustomEvent('openproxy:focus-search')),
     openShortcuts:    () => { showShortcutsModal.value = true },
+    openThemes:       () => { closeAllModals(); showThemesModal.value = true },
     showOnboarding:   () => { closeAllModals(); showOnboardingModal.value = true },
   }
 
@@ -147,7 +155,8 @@ onMounted(() => {
     const isEditing = tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable
     const cmd   = e.metaKey || e.ctrlKey
     const shift = e.shiftKey
-    if (cmd && shift && e.code === 'KeyR') { e.preventDefault(); toggleRecording() }
+    if (e.ctrlKey && e.metaKey && !shift && e.code === 'KeyS') { e.preventDefault(); toggleSidebar() }
+    else if (cmd && shift && e.code === 'KeyR') { e.preventDefault(); toggleRecording() }
     else if (cmd && !shift && e.code === 'KeyK') { e.preventDefault(); requests.value.length = 0; wsMessages.value = {}; selectedRequest.value = null }
     else if (cmd && !shift && e.code === 'KeyN' && !isEditing) { e.preventDefault(); openComposeNew() }
     else if (cmd && !shift && e.code === 'KeyF') { e.preventDefault(); document.dispatchEvent(new CustomEvent('openproxy:focus-search')) }
@@ -161,6 +170,7 @@ onMounted(() => {
     else if (e.key === 'Escape') {
       // Close the topmost open modal first
       if      (showShortcutsModal.value)    showShortcutsModal.value    = false
+      else if (showThemesModal.value)       showThemesModal.value       = false
       else if (showOnboardingModal.value)   onboardingModalRef.value ? onboardingModalRef.value.finish() : (showOnboardingModal.value = false)
       else if (showIgnoreHostsModal.value)  showIgnoreHostsModal.value  = false
       else if (showScriptingModal.value)    showScriptingModal.value    = false
@@ -190,6 +200,7 @@ const showUpdateModal = computed(() =>
 
 const showAboutModal  = ref(false)
 const showShortcutsModal = ref(false)
+const showThemesModal = ref(false)
 
 // The onboarding flow was introduced in this app version. It should appear:
 //  1. On a brand-new install (no local data at all), or
@@ -419,183 +430,151 @@ const openBreakpointModalFromContext = () => {
 <template>
   <div class="app-wrapper">
     <TitleBar />
-    <AppToolbar />
-    <AgentActivityBanner />
-    <FilterBar />
 
     <!-- Update Modal -->
-    <Teleport to="body">
-      <Transition name="update-modal">
-        <div v-if="showUpdateModal" class="update-modal-overlay"
-             @mousedown.self="updateProgress === null && dismissUpdate()">
-          <div class="update-modal">
-
-            <!-- ── Available ── -->
-            <template v-if="updateInfo && updateProgress === null && !updateError">
-              <button class="update-modal-close" @click="dismissUpdate" title="Dismiss">
-                <svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M1 1l12 12M13 1L1 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-              </button>
-
-              <div class="update-modal-icon">
-                <svg width="36" height="36" viewBox="0 0 24 24" fill="none">
-                  <circle cx="12" cy="12" r="9.5" stroke="var(--accent)" stroke-width="1.5"/>
-                  <path d="M12 15.5V8.5M9 11.5l3-3 3 3" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </div>
-
-              <h3 class="update-modal-title">Update Available</h3>
-
-              <div class="update-version-row">
-                <span class="update-version-badge current">{{ updateInfo.current }}</span>
-                <svg width="18" height="10" viewBox="0 0 18 10" fill="none" class="update-arrow-svg">
-                  <path d="M1 5h16M12 1l5 4-5 4" stroke="var(--fg-muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-                <span class="update-version-badge latest">{{ updateInfo.version }}</span>
-              </div>
-
-              <button v-if="updateInfo.release_url" class="update-release-link" @click="openReleaseNotes">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
-                  <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-                View release notes
-              </button>
-
-              <div class="update-modal-actions">
-                <button class="update-btn-skip" @click="dismissUpdate">Skip</button>
-                <button class="update-btn-install" :disabled="!updateInfo.download_url" @click="startUpdate">
-                  {{ updateInfo.download_url ? 'Update Now' : 'Not available for this platform' }}
-                </button>
-              </div>
-            </template>
-
-            <!-- ── Downloading ── -->
-            <template v-else-if="updateProgress !== null">
-              <div class="update-modal-icon">
-                <svg width="36" height="36" viewBox="0 0 24 24" fill="none">
-                  <circle cx="12" cy="12" r="9.5" stroke="var(--accent)" stroke-width="1.5"/>
-                  <path d="M12 8.5v7M9 12.5l3 3 3-3" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </div>
-              <h3 class="update-modal-title">Downloading Update</h3>
-              <p class="update-modal-sub">Installing {{ updateInfo?.version }}…</p>
-              <div class="update-progress-track">
-                <div class="update-progress-fill" :style="{ width: updateProgress + '%' }"></div>
-              </div>
-              <span class="update-progress-pct">{{ updateProgress }}%</span>
-              <p class="update-modal-hint">
-                {{ isLinux
-                  ? 'The app will close — please relaunch it manually when done.'
-                  : 'The app will restart automatically when done.' }}
-              </p>
-            </template>
-
-            <!-- ── Error ── -->
-            <template v-else-if="updateError">
-              <button class="update-modal-close" @click="dismissUpdate" title="Dismiss">
-                <svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M1 1l12 12M13 1L1 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-              </button>
-              <div class="update-modal-icon error">
-                <svg width="36" height="36" viewBox="0 0 24 24" fill="none">
-                  <path d="M12 9v4M12 16.5h.01" stroke="var(--error)" stroke-width="1.8" stroke-linecap="round"/>
-                  <path d="M10.61 4.42l-8.19 14A1.5 1.5 0 003.69 20.5h16.62a1.5 1.5 0 001.27-2.08l-8.19-14a1.5 1.5 0 00-2.78 0z" stroke="var(--error)" stroke-width="1.5" stroke-linejoin="round"/>
-                </svg>
-              </div>
-              <h3 class="update-modal-title">Update Failed</h3>
-              <p class="update-modal-error-msg">{{ updateError }}</p>
-              <p class="update-modal-hint">
-                If this keeps happening, you can download and install the latest
-                version manually from GitHub.
-              </p>
-              <div class="update-modal-actions">
-                <button class="update-btn-skip" @click="openReleasesManually">Download Manually</button>
-                <button class="update-btn-install" @click="dismissUpdate">Dismiss</button>
-              </div>
-            </template>
-
-            <!-- ── Up to date ── -->
-            <template v-else-if="upToDate">
-              <button class="update-modal-close" @click="dismissUpdate" title="Dismiss">
-                <svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M1 1l12 12M13 1L1 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-              </button>
-              <div class="update-modal-icon">
-                <svg width="36" height="36" viewBox="0 0 24 24" fill="none">
-                  <circle cx="12" cy="12" r="9.5" stroke="var(--accent)" stroke-width="1.5"/>
-                  <path d="M8 12.5l3 3 5-5" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </div>
-              <h3 class="update-modal-title">You're up to date</h3>
-              <p class="update-modal-sub">v{{ appVersion }} is the latest version.</p>
-            </template>
-
+    <!-- Backdrop clicks / close button dismiss, except while downloading. -->
+    <DialogShell :open="showUpdateModal" title="Software Update" width="360px" centered
+                 :persistent="updateProgress !== null" :closable="updateProgress === null"
+                 @close="updateProgress === null && dismissUpdate()">
+      <template #header>
+        <!-- ── Available ── -->
+        <template v-if="updateInfo && updateProgress === null && !updateError">
+          <span class="dlg-icon lg"><CircleArrowUp :size="26" :stroke-width="2" /></span>
+          <div class="dlg-titles">
+            <h2 class="dlg-title">Update Available</h2>
+            <p class="dlg-subtitle">A new version of OpenProxy is ready to install.</p>
           </div>
+        </template>
+        <!-- ── Downloading ── -->
+        <template v-else-if="updateProgress !== null">
+          <span class="dlg-icon lg"><CircleArrowDown :size="26" :stroke-width="2" /></span>
+          <div class="dlg-titles">
+            <h2 class="dlg-title">Downloading Update</h2>
+            <p class="dlg-subtitle">Installing {{ updateInfo?.version }}…</p>
+          </div>
+        </template>
+        <!-- ── Error ── -->
+        <template v-else-if="updateError">
+          <span class="dlg-icon lg danger"><TriangleAlert :size="26" :stroke-width="2" /></span>
+          <div class="dlg-titles">
+            <h2 class="dlg-title">Update Failed</h2>
+          </div>
+        </template>
+        <!-- ── Up to date ── -->
+        <template v-else-if="upToDate">
+          <span class="dlg-icon lg success"><CircleCheck :size="26" :stroke-width="2" /></span>
+          <div class="dlg-titles">
+            <h2 class="dlg-title">You're up to date</h2>
+            <p class="dlg-subtitle">v{{ appVersion }} is the latest version.</p>
+          </div>
+        </template>
+      </template>
+
+      <div v-if="updateInfo || updateProgress !== null || updateError" class="update-body">
+        <template v-if="updateInfo && updateProgress === null && !updateError">
+          <div class="update-version-row">
+            <span class="badge update-version">{{ updateInfo.current }}</span>
+            <ArrowRight :size="14" :stroke-width="2" class="update-arrow" />
+            <span class="badge accent update-version">{{ updateInfo.version }}</span>
+          </div>
+          <button v-if="updateInfo.release_url" class="btn sm btn-plain update-link" @click="openReleaseNotes">
+            View release notes<ExternalLink :size="12" :stroke-width="2" />
+          </button>
+        </template>
+
+        <template v-else-if="updateProgress !== null">
+          <div class="update-progress-track" role="progressbar" :aria-valuenow="updateProgress" aria-valuemin="0" aria-valuemax="100">
+            <div class="update-progress-fill" :style="{ width: updateProgress + '%' }"></div>
+          </div>
+          <span class="update-progress-pct">{{ updateProgress }}%</span>
+          <p class="update-hint">
+            {{ isLinux
+              ? 'The app will close — please relaunch it manually when done.'
+              : 'The app will restart automatically when done.' }}
+          </p>
+        </template>
+
+        <template v-else-if="updateError">
+          <p class="update-error-msg">{{ updateError }}</p>
+          <p class="update-hint">
+            If this keeps happening, you can download and install the latest
+            version manually from GitHub.
+          </p>
+        </template>
+      </div>
+
+      <template v-if="updateProgress === null" #footer>
+        <div v-if="updateInfo && !updateError" class="update-actions">
+          <button class="btn lg" @click="dismissUpdate">Skip</button>
+          <button class="btn btn-primary lg" :disabled="!updateInfo.download_url" @click="startUpdate">
+            {{ updateInfo.download_url ? 'Update Now' : 'Not available for this platform' }}
+          </button>
         </div>
-      </Transition>
-    </Teleport>
+        <div v-else-if="updateError" class="update-actions">
+          <button class="btn lg" @click="openReleasesManually">Download Manually</button>
+          <button class="btn btn-primary lg" @click="dismissUpdate">Dismiss</button>
+        </div>
+        <div v-else-if="upToDate" class="update-actions">
+          <button class="btn btn-primary lg" @click="dismissUpdate">OK</button>
+        </div>
+      </template>
+    </DialogShell>
 
     <!-- About Modal -->
-    <Teleport to="body">
-      <Transition name="update-modal">
-        <div v-if="showAboutModal" class="update-modal-overlay" @mousedown.self="showAboutModal = false">
-          <div class="update-modal">
-            <button class="update-modal-close" @click="showAboutModal = false" title="Close">
-              <svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M1 1l12 12M13 1L1 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            </button>
-            <img src="../../icon.png" style="width:52px;height:52px;border-radius:12px;margin-bottom:14px;" alt="OpenProxy icon" />
-            <h3 class="update-modal-title" style="margin-bottom:4px;">OpenProxy</h3>
-            <span class="update-version-badge latest" style="margin-bottom:16px;">v{{ appVersion }}</span>
-            <p class="update-modal-hint" style="opacity:1;margin-bottom:20px;max-width:220px;text-align:center;line-height:1.6;">
-              A powerful HTTP/HTTPS proxy tool for developers.
-            </p>
-            <button class="update-release-link" @click="openGitHub">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
-                <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-              GitHub
-            </button>
-          </div>
+    <DialogShell :open="showAboutModal" title="About OpenProxy" width="320px" centered
+                 @close="showAboutModal = false">
+      <template #header>
+        <img src="../../icon.png" class="update-app-icon" alt="" draggable="false" />
+        <div class="dlg-titles update-about-titles">
+          <h2 class="dlg-title">OpenProxy</h2>
+          <span class="badge accent">Version {{ appVersion }}</span>
         </div>
-      </Transition>
-    </Teleport>
+      </template>
+      <p class="update-about-desc">A powerful HTTP/HTTPS proxy tool for developers.</p>
+      <template #footer>
+        <div class="update-actions">
+          <button class="btn" @click="openGitHub">View on GitHub<ExternalLink :size="12" :stroke-width="2" /></button>
+        </div>
+      </template>
+    </DialogShell>
 
-    <splitpanes class="default-theme custom-theme" style="flex: 1; overflow: hidden;">
-      
-      <pane min-size="15" size="20">
+    <splitpanes class="default-theme custom-theme shell" style="flex: 1; overflow: hidden;">
+
+      <pane v-if="sidebarVisible" min-size="14" max-size="35" size="20" class="sidebar-pane">
         <AppSidebar />
       </pane>
 
-      <pane size="80">
-        <splitpanes horizontal class="custom-theme">
-          
-          <pane min-size="20" size="45">
-            <TrafficTable />
-          </pane>
-
-          <pane size="55">
-            <InspectorPane />
-          </pane>
-
-        </splitpanes>
+      <pane class="content-pane">
+        <div class="content">
+          <AppToolbar />
+          <AgentActivityBanner />
+          <splitpanes horizontal class="custom-theme" style="flex: 1; min-height: 0;">
+            <pane min-size="20" size="48">
+              <TrafficTable />
+            </pane>
+            <pane size="52">
+              <InspectorPane />
+            </pane>
+          </splitpanes>
+          <StatusBar />
+        </div>
       </pane>
 
     </splitpanes>
 
-   <div v-if="contextMenu.show" ref="contextMenuEl" class="context-menu" :style="{ top: contextMenu.y + 'px', left: contextMenu.x + 'px' }">
+ <div v-if="contextMenu.show" ref="contextMenuEl" class="context-menu glass-strong" :style="{ top: contextMenu.y + 'px', left: contextMenu.x + 'px' }">
       
       <div class="ctx-group-label">Request</div>
-      <div class="context-menu-item" @click="handleRepeatFromContext">Repeat</div>
-      <div class="context-menu-item" @click="handleEditAndRepeatFromContext">Edit &amp; Repeat</div>
-      <div class="context-menu-item" @click="copyUrl">Copy URL</div>
-      <div class="context-menu-item" @click="copyCurl">Copy cURL</div>
+      <div class="context-menu-item" @click="handleRepeatFromContext"><RotateCw :size="14" :stroke-width="1.75" />Repeat</div>
+      <div class="context-menu-item" @click="handleEditAndRepeatFromContext"><SquarePen :size="14" :stroke-width="1.75" />Edit &amp; Repeat</div>
+      <div class="context-menu-item" @click="copyUrl"><Link :size="14" :stroke-width="1.75" />Copy URL</div>
+      <div class="context-menu-item" @click="copyCurl"><Terminal :size="14" :stroke-width="1.75" />Copy cURL</div>
 
       <div class="context-menu-divider"></div>
 
       <div class="ctx-group-label">Mark</div>
       <div class="context-menu-item ctx-star-item" @click="toggleStar">
-        <svg width="13" height="13" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
-          :fill="contextMenu.request?.starred ? 'var(--warning)' : 'none'"
-          :stroke="contextMenu.request?.starred ? 'var(--warning)' : 'currentColor'">
-          <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
-        </svg>
+        <Star :size="14" :stroke-width="1.75" :fill="contextMenu.request?.starred ? 'currentColor' : 'none'" :class="{ 'ctx-starred': contextMenu.request?.starred }" />
         {{ contextMenu.request?.starred ? 'Unstar' : 'Star' }}
       </div>
       <div class="context-menu-colors">
@@ -611,10 +590,10 @@ const openBreakpointModalFromContext = () => {
       <div class="context-menu-divider"></div>
 
       <div class="ctx-group-label">Tools</div>
-      <div class="context-menu-item" @click="pinFromContextMenu">Pin Domain</div>
-      <div class="context-menu-item" @click="openMapLocalModalFromContext">Map Local</div>
-      <div class="context-menu-item" @click="openMapRemoteModalFromContext">Map Remote</div>
-      <div class="context-menu-item" @click="openBreakpointModalFromContext">Add Breakpoint</div>
+      <div class="context-menu-item" @click="pinFromContextMenu"><Pin :size="14" :stroke-width="1.75" />Add Domain to Favorites</div>
+      <div class="context-menu-item" @click="openMapLocalModalFromContext"><FileSymlink :size="14" :stroke-width="1.75" />Map Local…</div>
+      <div class="context-menu-item" @click="openMapRemoteModalFromContext"><ArrowLeftRight :size="14" :stroke-width="1.75" />Map Remote…</div>
+      <div class="context-menu-item" @click="openBreakpointModalFromContext"><CircleDot :size="14" :stroke-width="1.75" />Add Breakpoint…</div>
     </div>
 
     <MapLocalModal />
@@ -631,20 +610,36 @@ const openBreakpointModalFromContext = () => {
     <IgnoreHostsModal :show="showIgnoreHostsModal" @close="showIgnoreHostsModal = false" />
     <OnboardingModal v-if="showOnboardingModal" ref="onboardingModalRef" :app-version="appVersion" :prefill="onboardingPrefill" @done="showOnboardingModal = false" />
     <KeyboardShortcutsModal v-if="showShortcutsModal" @close="showShortcutsModal = false" />
+    <ThemesModal v-if="showThemesModal" @close="showThemesModal = false" />
   </div>
 </template>
 
 <style>
 :root { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
 body { margin: 0; padding: 0; }
-.app-wrapper { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.app-wrapper { display: flex; flex-direction: column; height: 100vh; overflow: hidden; background: var(--bg-window); }
 
 /* --- SPLITPANES THEME OVERRIDES --- */
 .splitpanes.custom-theme .splitpanes__pane { background-color: var(--bg-main); }
+/* Let the window background (native vibrancy on macOS) show around the floating sidebar */
+.splitpanes.custom-theme .splitpanes__pane.sidebar-pane { background-color: transparent; }
+.splitpanes.shell > .splitpanes__splitter { background-color: var(--bg-main) !important; }
+.content-pane { min-width: 0; }
+.content { display: flex; flex-direction: column; height: 100%; min-width: 0; background: var(--bg-main); }
 .splitpanes.custom-theme .splitpanes__splitter { background-color: var(--border); transition: background-color 0.2s; }
-.splitpanes.custom-theme .splitpanes__splitter:hover { background-color: var(--fg-muted); }
-.splitpanes.custom-theme.splitpanes--vertical > .splitpanes__splitter { width: 3px; border-left: 1px solid var(--bg-deepest); }
-.splitpanes.custom-theme.splitpanes--horizontal > .splitpanes__splitter { height: 3px; border-top: 1px solid var(--bg-deepest); }
+.splitpanes.custom-theme .splitpanes__splitter:hover { background-color: var(--accent); }
+/* Hairline dividers like native split views, with a wider invisible grab area */
+.splitpanes.custom-theme .splitpanes__splitter { position: relative; }
+.splitpanes.custom-theme.splitpanes--vertical > .splitpanes__splitter { width: 1px; border: none; }
+.splitpanes.custom-theme.splitpanes--horizontal > .splitpanes__splitter { height: 1px; border: none; }
+.splitpanes.custom-theme .splitpanes__splitter::before,
+.splitpanes.custom-theme .splitpanes__splitter::after {
+  content: ''; position: absolute; width: auto; height: auto; margin: 0;
+  transform: none; background: transparent !important; z-index: 2;
+}
+.splitpanes.custom-theme .splitpanes__splitter::after { display: none; }
+.splitpanes.custom-theme.splitpanes--vertical > .splitpanes__splitter::before { top: 0; bottom: 0; left: -3px; right: -3px; }
+.splitpanes.custom-theme.splitpanes--horizontal > .splitpanes__splitter::before { left: 0; right: 0; top: -3px; bottom: -3px; }
 
 /* --- SHARED UTILITIES --- */
 .action-btn { background: transparent; border: 1px solid var(--border); color: var(--fg-muted); padding: 4px 12px; border-radius: 4px; cursor: pointer; font-size: 12px; transition: all 0.2s; outline: none !important; }
@@ -655,42 +650,41 @@ body { margin: 0; padding: 0; }
 .font-semibold { font-weight: 600; color: var(--fg-secondary); }
 .text-green { color: var(--success) !important; }
 .text-red { color: var(--error) !important; }
-.global-empty { display: flex; justify-content: center; align-items: center; height: 100%; color: var(--fg-muted); font-style: italic; font-size: 12px; }
+.global-empty { display: flex; justify-content: center; align-items: center; height: 100%; color: var(--fg-muted); font-size: 12px; }
 .text-icon { font-size: 12px; color: var(--fg-muted); }
 
 /* --- GLOBAL CONTEXT MENU --- */
 .context-menu {
   position: fixed;
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-lg);
-  border-radius: 8px;
-  padding: 4px;
+  border-radius: 12px;
+  padding: 6px;
   z-index: 9999;
-  min-width: 170px;
+  min-width: 220px;
   max-height: calc(100vh - 16px);
   overflow-y: auto;
 }
 .ctx-group-label {
   padding: 4px 10px 2px;
-  font-size: 10px;
-  font-weight: 700;
+  font-size: 11px;
+  font-weight: 600;
   color: var(--fg-muted);
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
   user-select: none;
 }
 .context-menu-item {
-  padding: 6px 10px;
-  font-size: 12.5px;
-  color: var(--fg-secondary);
-  cursor: pointer;
-  border-radius: 5px;
+  display: flex; align-items: center; gap: 9px;
+  padding: 4px 10px;
+  min-height: 24px;
+  font-size: 13px;
+  color: var(--fg-primary);
+  cursor: default;
+  border-radius: 6px;
   text-align: left;
 }
-.ctx-star-item { display: flex; align-items: center; gap: 7px; }
+.context-menu-item svg { color: var(--fg-muted); flex-shrink: 0; }
 .context-menu-item:hover { background: var(--accent); color: #fff; }
-.context-menu-divider { height: 1px; background: var(--border); margin: 3px 4px; }
+.context-menu-item:hover svg { color: #fff; }
+.ctx-starred { color: var(--warning) !important; }
+.context-menu-divider { height: 1px; background: var(--border); margin: 5px 10px; }
 
 .context-menu-colors {
   display: flex;
@@ -705,14 +699,14 @@ body { margin: 0; padding: 0; }
   flex-shrink: 0;
 }
 .color-dot:hover { transform: scale(1.25); box-shadow: 0 0 0 2px rgba(255,255,255,0.25); }
-.color-dot.red    { background: #ef4444; }
-.color-dot.orange { background: #f97316; }
-.color-dot.yellow { background: #f59e0b; }
-.color-dot.green  { background: #10b981; }
-.color-dot.blue   { background: #3b82f6; }
-.color-dot.purple { background: #8b5cf6; }
-.color-dot.clear  { background: transparent; border: 1.5px dashed #555; position: relative; }
-.color-dot.clear::after { content: ''; position: absolute; top: 50%; left: 50%; width: 130%; height: 1.5px; background: #666; transform: translate(-50%,-50%) rotate(45deg); }
+.color-dot.red    { background: #ff3b30; }
+.color-dot.orange { background: #ff9500; }
+.color-dot.yellow { background: #ffcc00; }
+.color-dot.green  { background: #34c759; }
+.color-dot.blue   { background: #007aff; }
+.color-dot.purple { background: #af52de; }
+.color-dot.clear  { background: transparent; border: 1.5px dashed var(--fg-muted); position: relative; }
+.color-dot.clear::after { content: ''; position: absolute; top: 50%; left: 50%; width: 130%; height: 1.5px; background: var(--fg-muted); transform: translate(-50%,-50%) rotate(45deg); }
 
 /* --- CODEMIRROR GLOBAL FIXES --- */
 .cm-editor { height: 100% !important; outline: none !important; text-align: left !important; }
@@ -723,157 +717,36 @@ body { margin: 0; padding: 0; }
 .traffic-table, .inspector-content, .modal-editor, .cm-editor, .cm-content { -webkit-user-select: text !important; user-select: text !important; cursor: text; }
 .toolbar, .sidebar, .action-btn, .panel-tabs, .sidebar-header, .splitpanes__splitter { -webkit-user-select: none !important; user-select: none !important; }
 
-/* --- UPDATE MODAL --- */
-.update-modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--overlay);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 9000;
-}
-.update-modal {
-  position: relative;
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: var(--shadow-lg);
-  padding: 32px 28px 24px;
-  width: 340px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 0;
-}
-.update-modal-close {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  background: none;
-  border: none;
-  color: var(--fg-muted);
-  cursor: pointer;
-  padding: 5px;
-  border-radius: 5px;
-  line-height: 0;
-  transition: color 0.15s, background 0.15s;
-}
-.update-modal-close:hover { color: var(--fg-secondary); background: var(--surface-hover); }
-.update-modal-icon { margin-bottom: 14px; line-height: 0; }
-.update-modal-title {
-  margin: 0 0 16px;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--fg-primary);
-}
-.update-modal-sub {
-  margin: -10px 0 16px;
-  font-size: 12px;
-  color: var(--fg-muted);
-}
-.update-version-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 14px;
-}
-.update-version-badge {
-  font-size: 12px;
-  font-weight: 600;
-  padding: 3px 11px;
-  border-radius: 20px;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
-}
-.update-version-badge.current {
-  background: var(--surface-hover-strong);
-  color: var(--fg-muted);
-}
-.update-version-badge.latest {
-  background: var(--accent-muted);
-  color: var(--accent);
-  border: 1px solid var(--accent-border);
-}
-.update-arrow-svg { flex-shrink: 0; }
-.update-release-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  color: var(--fg-muted);
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 0;
-  margin-bottom: 22px;
-  transition: color 0.15s;
-}
-.update-release-link:hover { color: var(--accent); }
-.update-modal-actions { display: flex; gap: 8px; width: 100%; }
-.update-btn-skip {
-  flex: 1;
-  padding: 8px;
-  background: none;
-  border: 1px solid var(--border);
-  color: var(--fg-muted);
-  border-radius: 7px;
-  font-size: 13px;
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s;
-}
-.update-btn-skip:hover { background: var(--surface-hover); color: var(--fg-secondary); }
-.update-btn-install {
-  flex: 2;
-  padding: 8px;
-  background: var(--accent);
-  color: #fff;
-  border: none;
-  border-radius: 7px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-.update-btn-install:hover:not(:disabled) { background: var(--accent-hover); }
-.update-btn-install:disabled { opacity: 0.45; cursor: default; }
+/* --- UPDATE & ABOUT SHEETS (DialogShell, centred) --- */
+.update-body { display: flex; flex-direction: column; align-items: center; text-align: center; padding-top: 6px; }
+.update-version-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.update-version { height: 22px; padding: 0 10px; border-radius: 11px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.update-arrow { color: var(--fg-muted); }
+.update-link { color: var(--accent); }
+.update-link:hover { color: var(--accent); background: var(--accent-muted); }
 .update-progress-track {
-  width: 100%;
-  height: 4px;
-  background: var(--border);
-  border-radius: 2px;
-  overflow: hidden;
-  margin-bottom: 8px;
+  width: 100%; height: 6px; margin-top: 4px;
+  border-radius: 3px; overflow: hidden;
+  background: var(--glass-pressed);
+  box-shadow: inset 0 0 0 0.5px var(--border-subtle);
 }
 .update-progress-fill {
-  height: 100%;
+  height: 100%; border-radius: 3px;
   background: var(--accent);
-  border-radius: 2px;
-  transition: width 0.3s ease;
+  transition: width 0.3s var(--ease);
 }
-.update-progress-pct {
-  font-size: 11px;
-  color: var(--fg-muted);
-  margin-bottom: 14px;
-  font-variant-numeric: tabular-nums;
+.update-progress-pct { margin: 8px 0 6px; font-size: 11.5px; font-weight: 600; color: var(--fg-secondary); font-variant-numeric: tabular-nums; }
+.update-hint { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--fg-muted); }
+.update-error-msg {
+  width: 100%; box-sizing: border-box; margin: 0 0 10px; padding: 8px 10px;
+  border-radius: 10px; background: var(--error-muted);
+  font-size: 12px; line-height: 1.5; color: var(--fg-primary); word-break: break-word;
 }
-.update-modal-hint {
-  font-size: 11px;
-  color: var(--fg-muted);
-  margin: 0;
-  opacity: 0.65;
-}
-.update-modal-error-msg {
-  font-size: 12px;
-  color: var(--fg-muted);
-  line-height: 1.55;
-  margin: 0 0 20px;
-}
-.update-modal-enter-active { transition: opacity 0.2s ease, transform 0.2s ease; }
-.update-modal-leave-active { transition: opacity 0.15s ease, transform 0.15s ease; }
-.update-modal-enter-from, .update-modal-leave-to { opacity: 0; transform: scale(0.97) translateY(4px); }
-.update-modal-enter-to, .update-modal-leave-from { opacity: 1; transform: scale(1) translateY(0); }
+.update-actions { display: flex; gap: 8px; width: 100%; }
+.update-actions .btn { flex: 1; }
+.update-app-icon { width: 88px; height: 88px; margin: -8px 0 -6px; user-select: none; -webkit-user-drag: none; }
+.update-about-titles { align-items: center; gap: 6px; }
+.update-about-desc { margin: 0; text-align: center; font-size: 12.5px; line-height: 1.55; color: var(--fg-muted); }
 
 
 </style>

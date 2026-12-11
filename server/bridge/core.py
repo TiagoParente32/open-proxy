@@ -92,6 +92,8 @@ class BridgeCore:
         self.scripts_manager = ScriptsManager()
         self.scripts_manager.load_all()
 
+        self._device_watch_init()
+
     def add_log(self, entry) -> None:
         """Capture mitmproxy ERROR log entries so we can surface them in the UI."""
         if getattr(entry, 'level', None) == "error":

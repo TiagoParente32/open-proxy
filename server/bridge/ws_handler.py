@@ -30,6 +30,8 @@ class WsHandlerMixin:
                     # Stable launcher for the bundled MCP server; the setup
                     # window shows it verbatim. None if it couldn't be written.
                     "mcp_command": self.mcp_shim_path,
+                    # LAN port of the plain-HTTP cert download (cert_server.py).
+                    "cert_port": self.cert_server_port,
                 }
             }))
 
@@ -266,6 +268,10 @@ class WsHandlerMixin:
                         await self.broadcast_to_ui("WG_STATUS", {
                             "status": "disabled", "enabled": False,
                         })
+
+                # ---- Device setup window's live checklist (device_watch.py) ----
+                elif payload.get("type") == "DEVICE_WATCH":
+                    await self.set_device_watch(bool(payload.get("active")))
 
                 elif payload.get("type") == "GET_WG_CLIENT_CONF":
                     conf = self._get_wg_client_conf()

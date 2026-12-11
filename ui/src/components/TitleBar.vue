@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted, onUnmounted } from 'vue'
 import { disableCache, toolbarVisibility, macosProxyActive, proxyHttp2, proxyUpstreamCert, proxyHostFilterMode } from '../store.js'
-import { currentThemeId, applyTheme } from '../composables/useTheme.js'
+import { themes, currentThemeId, applyTheme } from '../composables/useTheme.js'
 
 const isMac   = () => window.electronAPI?.platform === 'darwin'
 const isLinux = () => window.electronAPI?.platform === 'linux'
@@ -73,12 +73,12 @@ const MENUS = [
       {
         label: 'Theme',
         submenu: [
-          { label: 'Dark',     action: () => applyTheme('dark'),     checked: () => currentThemeId.value === 'dark' },
-          { label: 'Midnight', action: () => applyTheme('midnight'), checked: () => currentThemeId.value === 'midnight' },
-          { label: 'Ocean',    action: () => applyTheme('ocean'),    checked: () => currentThemeId.value === 'ocean' },
-          { label: 'Crimson',  action: () => applyTheme('crimson'),  checked: () => currentThemeId.value === 'crimson' },
-          { label: 'Ember',    action: () => applyTheme('ember'),    checked: () => currentThemeId.value === 'ember' },
-          { label: 'Light',    action: () => applyTheme('light'),    checked: () => currentThemeId.value === 'light' },
+          ...themes.flatMap((th, i) => [
+            ...(i && th.group !== themes[i - 1].group ? [{ type: 'separator' }] : []),
+            { label: th.name, action: () => applyTheme(th.id), checked: () => currentThemeId.value === th.id },
+          ]),
+          { type: 'separator' },
+          { label: 'Choose Theme…', action: () => op()?.openThemes() },
         ],
       },
       {
@@ -238,8 +238,10 @@ onUnmounted(() => document.removeEventListener('mousedown', handleOutsideClick))
 .titlebar-win {
   display: flex;
   align-items: center;
+  /* Same height as main.js's TITLEBAR_HEIGHT (the Windows caption overlay). */
   height: 30px;
-  background: var(--bg-sidebar);
+  /* The toolbar's colour, so strip and toolbar read as one bar. */
+  background: var(--bg-main);
   padding: 0;
   flex-shrink: 0;
   user-select: none;

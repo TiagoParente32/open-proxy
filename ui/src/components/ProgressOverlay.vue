@@ -1,4 +1,6 @@
 <script setup>
+import { LoaderCircle, CircleCheck, CircleX, Smartphone, TriangleAlert } from '@lucide/vue'
+import DialogShell from './DialogShell.vue'
 import { setupProgress } from '../store.js'
 
 const closeOnFail = () => {
@@ -7,73 +9,55 @@ const closeOnFail = () => {
 </script>
 
 <template>
-  <div v-if="setupProgress.show" class="modal-overlay">
-    <div class="progress-card">
-      <h3 style="margin: 0 0 16px 0; color: white; font-size: 14px;">Android Setup in Progress</h3>
-      
-      <div class="steps-container">
-        <div v-for="step in setupProgress.steps" :key="step.id" class="step-row" :class="step.status">
-          
-          <div class="icon-wrapper">
-            <div v-if="step.status === 'pending'" class="dot pending"></div>
-            
-            <svg v-else-if="step.status === 'loading'" class="spinner" viewBox="0 0 50 50">
-              <circle class="path" cx="25" cy="25" r="20" fill="none" stroke-width="5"></circle>
-            </svg>
-            
-            <svg v-else-if="step.status === 'success'" class="icon-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="20 6 9 17 4 12"></polyline>
-            </svg>
-            
-            <svg v-else-if="step.status === 'error'" class="icon-error" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
-          </div>
-          
-          <span class="step-label">{{ step.label }}</span>
-        </div>
-      </div>
+  <DialogShell :open="setupProgress.show" title="Android Setup in Progress"
+               :subtitle="setupProgress.error ? 'Something went wrong' : 'This only takes a moment'"
+               :icon="Smartphone" :icon-tone="setupProgress.error ? 'danger' : ''"
+               width="380px" persistent :closable="false" :z-index="999999">
+    <ul class="pg-steps">
+      <li v-for="step in setupProgress.steps" :key="step.id" class="pg-step" :class="step.status">
+        <span class="pg-icon">
+          <LoaderCircle v-if="step.status === 'loading'" class="pg-spin" :size="16" :stroke-width="2.25" />
+          <CircleCheck v-else-if="step.status === 'success'" :size="16" :stroke-width="2.25" />
+          <CircleX v-else-if="step.status === 'error'" :size="16" :stroke-width="2.25" />
+          <span v-else class="pg-dot" />
+        </span>
+        <span class="pg-label">{{ step.label }}</span>
+      </li>
+    </ul>
 
-      <div v-if="setupProgress.error" class="error-box">
-        <div style="font-weight: bold; margin-bottom: 4px;">Setup Failed</div>
-        <div style="font-family: monospace; font-size: 11px;">{{ setupProgress.error }}</div>
-        <button class="close-btn" @click="closeOnFail">Dismiss</button>
+    <div v-if="setupProgress.error" class="notice danger pg-error">
+      <TriangleAlert :size="15" :stroke-width="2.25" />
+      <div class="pg-error-text">
+        <strong>Setup Failed</strong>
+        <code>{{ setupProgress.error }}</code>
       </div>
-
     </div>
-  </div>
+
+    <template v-if="setupProgress.error" #footer>
+      <button class="btn" @click="closeOnFail">Dismiss</button>
+    </template>
+  </DialogShell>
 </template>
 
 <style scoped>
-.modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: var(--overlay); z-index: 999999; display: flex; justify-content: center; align-items: center; backdrop-filter: blur(3px); }
-
-.progress-card { background: var(--bg-main); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 24px; width: 340px; text-align: left; display: flex; flex-direction: column; }
-
-.steps-container { display: flex; flex-direction: column; gap: 14px; }
-
-.step-row { display: flex; align-items: center; gap: 12px; color: var(--fg-muted); font-size: 13px; font-weight: 500; transition: color 0.3s; }
-.step-row.loading { color: var(--fg-primary); }
-.step-row.success { color: var(--fg-muted); }
-.step-row.error { color: var(--error); }
-
-.icon-wrapper { width: 18px; height: 18px; display: flex; justify-content: center; align-items: center; flex-shrink: 0; }
-
-.dot.pending { width: 6px; height: 6px; background: var(--border); border-radius: 50%; }
-
-.icon-success { color: var(--success); width: 16px; height: 16px; }
-.icon-error { color: var(--error); width: 16px; height: 16px; }
-
-.spinner { animation: rotate 2s linear infinite; width: 18px; height: 18px; }
-.spinner .path { stroke: var(--accent); stroke-linecap: round; animation: dash 1.5s ease-in-out infinite; }
-
-@keyframes rotate { 100% { transform: rotate(360deg); } }
-@keyframes dash {
-  0% { stroke-dasharray: 1, 150; stroke-dashoffset: 0; }
-  50% { stroke-dasharray: 90, 150; stroke-dashoffset: -35; }
-  100% { stroke-dasharray: 90, 150; stroke-dashoffset: -124; }
+.pg-steps { list-style: none; margin: 0; padding: 4px 0 4px; display: flex; flex-direction: column; gap: 12px; }
+.pg-step {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 12.5px; font-weight: 500; color: var(--fg-muted);
+  transition: color 0.3s;
 }
+.pg-step.loading { color: var(--fg-primary); }
+.pg-step.error { color: var(--error); }
+.pg-icon { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.pg-step.loading .pg-icon { color: var(--accent); }
+.pg-step.success .pg-icon { color: var(--success); }
+.pg-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--border); }
+.pg-spin { animation: pg-rotate 0.9s linear infinite; }
+@keyframes pg-rotate { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pg-spin { animation-duration: 2.5s; } }
 
-.error-box { margin-top: 20px; padding: 12px; background: var(--error-muted); border: 1px solid rgba(239,68,68,0.3); border-radius: 6px; color: var(--error); }
-.close-btn { margin-top: 12px; width: 100%; background: var(--bg-active); border: 1px solid var(--border); color: var(--fg-secondary); border-radius: 4px; padding: 6px 16px; font-size: 12px; cursor: pointer; transition: all 0.2s; }
-.close-btn:hover { background: var(--border); color: var(--fg-primary); border-color: var(--fg-muted); }
+.pg-error { margin-top: 16px; }
+.pg-error-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.pg-error-text strong { font-weight: 600; color: var(--error); }
+.pg-error-text code { font-family: var(--font-mono); font-size: 11px; color: var(--fg-secondary); word-break: break-word; }
 </style>

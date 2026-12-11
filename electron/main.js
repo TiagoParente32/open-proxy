@@ -1,6 +1,6 @@
 const {
   app, BrowserWindow, ipcMain, Tray, Menu,
-  nativeImage, dialog, shell,
+  nativeImage, dialog, shell, nativeTheme,
 } = require('electron')
 const path  = require('path')
 const fs    = require('fs')
@@ -59,7 +59,7 @@ let macosProxyActive = false
 let proxyHttp2       = true
 let proxyUpstreamCert = true
 let proxyHostFilterMode = 'ignore'
-let currentTheme = 'dark'
+let currentTheme = 'system'
 let toolbarVisibility = {
   vpnMode: true, breakpoints: true, mapLocal: true,
   mapRemote: true, highlights: true, scripts: false,
@@ -67,15 +67,22 @@ let toolbarVisibility = {
   osProxy: true,
 }
 
-// Windows titleBarOverlay colors per theme (bg = --bg-sidebar, symbol = --fg-muted)
-const OVERLAY_COLORS = {
-  dark:     { color: '#222223', symbolColor: '#8b949e' },
-  midnight: { color: '#161b22', symbolColor: '#8b949e' },
-  ocean:    { color: '#132540', symbolColor: '#7da8c8' },
-  crimson:  { color: '#200f13', symbolColor: '#a07080' },
-  ember:    { color: '#e8e8e8', symbolColor: '#5c5c5c' },
-  light:    { color: '#f0f0f0', symbolColor: '#666666' },
-}
+// Windows titleBarOverlay: native caption buttons drawn over TitleBar.vue's
+// strip, so they must match its height and colours. The renderer sends the
+// theme's real colours with every theme change (useTheme.js); this is only
+// what the window starts with, matching its initial backgroundColor.
+const TITLEBAR_HEIGHT = 30
+
+// View › Theme entries. The renderer owns the theme list (useTheme.js) and
+// sends it on startup; until then the menu offers the built-in three.
+let themeList = [
+  { id: 'system', name: 'System', group: 'standard' },
+  { id: 'light',  name: 'Light',  group: 'standard' },
+  { id: 'dark',   name: 'Dark',   group: 'standard' },
+]
+const initialOverlay = () => nativeTheme.shouldUseDarkColors
+  ? { color: '#1e1e1e', symbolColor: '#8c8c8c' }
+  : { color: '#ffffff', symbolColor: '#808080' }
 
 async function buildUI () {
   if (app.isPackaged) return
@@ -158,13 +165,15 @@ function createWindow () {
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     // Windows-only native overlay controls (macOS uses hiddenInset, Linux uses custom HTML buttons)
     ...(process.platform === 'win32' && {
-      titleBarOverlay: {
-        color:       '#222223',
-        symbolColor: '#8b949e',
-        height:      30,
-      },
+      titleBarOverlay: { ...initialOverlay(), height: TITLEBAR_HEIGHT },
     }),
-    backgroundColor: '#222223',
+    // macOS: native sidebar vibrancy. The window is transparent so the
+    // renderer's translucent sidebar (macOS theme) shows the blur through;
+    // every other theme paints an opaque body over it.
+    ...(process.platform === 'darwin'
+      // Traffic lights sit inside the floating glass sidebar (8px inset, 16px radius)
+      ? { vibrancy: 'sidebar', visualEffectState: 'followWindow', backgroundColor: '#00000000', trafficLightPosition: { x: 22, y: 20 } }
+      : { backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e1e' : '#ffffff' }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -235,13 +244,25 @@ function setupIPC () {
     setupMenu()
   })
 
-  ipcMain.on('theme:changed', (_e, id) => {
+  // The renderer re-applies the System theme when the OS flips light/dark,
+  // so this also keeps the Windows overlay in step with the OS.
+  ipcMain.on('theme:changed', (_e, id, appearance, overlay) => {
     currentTheme = id
-    if (process.platform === 'win32' && win) {
-      const colors = OVERLAY_COLORS[id] || OVERLAY_COLORS.dark
-      win.setTitleBarOverlay({ ...colors, height: 38 })
+    // Native chrome (macOS sidebar vibrancy, menus, dialogs) follows the OS
+    // appearance unless told otherwise. Pin it to the app theme so a Light
+    // theme on a dark-mode Mac doesn't get a dark blur behind its sidebar.
+    nativeTheme.themeSource = ['light', 'dark'].includes(appearance) ? appearance : 'system'
+    if (process.platform === 'win32' && win && overlay?.color) {
+      win.setTitleBarOverlay({ ...overlay, height: TITLEBAR_HEIGHT })
     }
     setupMenu()
+  })
+
+  ipcMain.on('theme:list', (_e, list) => {
+    if (Array.isArray(list) && list.length) {
+      themeList = list
+      setupMenu()
+    }
   })
 
   ipcMain.on('toolbar:syncToMain', (_e, vis) => {
@@ -451,12 +472,12 @@ function setupMenu () {
         {
           label: 'Theme',
           submenu: [
-            { label: 'Dark',     type: 'radio', checked: currentTheme === 'dark',     click: () => setTheme('dark') },
-            { label: 'Midnight', type: 'radio', checked: currentTheme === 'midnight', click: () => setTheme('midnight') },
-            { label: 'Ocean',    type: 'radio', checked: currentTheme === 'ocean',    click: () => setTheme('ocean') },
-            { label: 'Crimson',  type: 'radio', checked: currentTheme === 'crimson',  click: () => setTheme('crimson') },
-            { label: 'Ember',  type: 'radio', checked: currentTheme === 'ember',  click: () => setTheme('ember') },
-            { label: 'Light',    type: 'radio', checked: currentTheme === 'light',    click: () => setTheme('light') },
+            ...themeList.flatMap((th, i) => [
+              ...(i && th.group !== themeList[i - 1].group ? [{ type: 'separator' }] : []),
+              { label: th.name, type: 'radio', checked: currentTheme === th.id, click: () => setTheme(th.id) },
+            ]),
+            { type: 'separator' },
+            { label: 'Choose Theme…', click: () => win?.webContents.executeJavaScript('window.__op?.openThemes()') },
           ],
         },
         {
@@ -553,11 +574,8 @@ function setupMenu () {
 
 function setTheme(id) {
   currentTheme = id
+  // The renderer applies it and answers with theme:changed, overlay colours included.
   win?.webContents.send('theme:set', id)
-  if (process.platform === 'win32' && win) {
-    const colors = OVERLAY_COLORS[id] || OVERLAY_COLORS.dark
-    win.setTitleBarOverlay({ ...colors, height: 38 })
-  }
   setupMenu()
 }
 

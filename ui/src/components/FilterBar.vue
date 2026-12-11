@@ -1,152 +1,157 @@
 <script setup>
+import { ref, computed } from 'vue'
+import { Star, ChevronDown, Check, RotateCcw } from '@lucide/vue'
+import GlassMenu from './GlassMenu.vue'
 import { activeChips } from '../store.js'
 
-const protocols = ['All', 'HTTP', 'HTTPS', 'WS']
 const types = ['All', 'JSON', 'Form', 'XML', 'JS', 'CSS', 'GraphQL', 'Document', 'Media']
-const statuses = ['All', '1xx', '2xx', '3xx', '4xx', '5xx']
-const colors = ['All', 'red', 'orange', 'yellow', 'green', 'blue', 'purple']
+const protocols = [
+  { key: 'All', label: 'Any Protocol' }, null,
+  { key: 'HTTP', label: 'HTTP' }, { key: 'HTTPS', label: 'HTTPS' }, { key: 'WS', label: 'WebSocket' },
+]
+const statuses = [
+  { key: 'All', label: 'Any Status' }, null,
+  { key: '1xx', label: '1xx Informational' }, { key: '2xx', label: '2xx Success' },
+  { key: '3xx', label: '3xx Redirect' }, { key: '4xx', label: '4xx Client Error' }, { key: '5xx', label: '5xx Server Error' },
+]
+const colors = ['red', 'orange', 'yellow', 'green', 'blue', 'purple']
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1)
 
-const setChip = (category, value) => {
-  activeChips.value[category] = value;
+const protoBtn = ref(null);  const protoOpen = ref(false)
+const statusBtn = ref(null); const statusOpen = ref(false)
+const colorBtn = ref(null);  const colorOpen = ref(false)
+
+const set = (k, v) => { activeChips.value[k] = v }
+
+const protoLabel = computed(() => activeChips.value.protocol === 'All' ? 'Protocol' : (protocols.find(p => p?.key === activeChips.value.protocol)?.label ?? activeChips.value.protocol))
+const statusLabel = computed(() => activeChips.value.status === 'All' ? 'Status' : activeChips.value.status)
+
+const anyActive = computed(() => {
+  const c = activeChips.value
+  return c.type !== 'All' || c.protocol !== 'All' || c.status !== 'All' || c.color !== 'All' || c.starred
+})
+const resetAll = () => {
+  activeChips.value = { ...activeChips.value, type: 'All', protocol: 'All', status: 'All', color: 'All', starred: false }
 }
-
 </script>
 
 <template>
-  <div class="filter-bar">
-    <div class="chip-group">
-      <button 
-        class="chip chip-star" :class="{ active: activeChips.starred }"
-        @click="activeChips.starred = !activeChips.starred"
-      >
-        <svg width="11" height="11" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
-          :fill="activeChips.starred ? 'var(--warning)' : 'none'"
-          :stroke="activeChips.starred ? 'var(--warning)' : 'currentColor'">
-          <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
-        </svg>
-        {{ activeChips.starred ? 'Starred Only' : 'Starred' }}
-      </button>
-    </div>
-
-    <div class="divider"></div>
-    
-    <div class="chip-group">
-      <button 
-        v-for="p in protocols" :key="p" 
-        class="chip" :class="{ active: activeChips.protocol === p }"
-        @click="setChip('protocol', p)"
-      >
-        {{ p }}
-      </button>
-    </div>
-
-    <div class="divider"></div>
-
-    <div class="chip-group">
-      <button 
-        v-for="t in types" :key="t" 
-        class="chip" :class="{ active: activeChips.type === t }"
-        @click="setChip('type', t)"
-      >
+  <div class="filters">
+    <div class="type-tabs">
+      <button v-for="t in types" :key="t" class="tab" :class="{ active: activeChips.type === t }" @click="set('type', t)">
         {{ t }}
       </button>
     </div>
 
-    <div class="divider"></div>
-
-    <div class="chip-group">
-      <button 
-        v-for="s in statuses" :key="s" 
-        class="chip" :class="{ active: activeChips.status === s }"
-        @click="setChip('status', s)"
-      >
-        {{ s }}
+    <div class="pickers">
+      <button ref="protoBtn" class="picker" :class="{ set: activeChips.protocol !== 'All' }" @click="protoOpen = !protoOpen">
+        {{ protoLabel }} <ChevronDown :size="11" :stroke-width="2.25" />
       </button>
-    </div>
+      <GlassMenu v-model:open="protoOpen" :anchor="protoBtn" align="right">
+        <template v-for="(p, i) in protocols" :key="i">
+          <div v-if="!p" class="gm-sep" />
+          <div v-else class="gm-item" @click="set('protocol', p.key)">
+            <span class="gm-check"><Check v-if="activeChips.protocol === p.key" :size="13" :stroke-width="2.5" /></span>{{ p.label }}
+          </div>
+        </template>
+      </GlassMenu>
 
-    <div class="divider"></div>
+      <button ref="statusBtn" class="picker" :class="{ set: activeChips.status !== 'All' }" @click="statusOpen = !statusOpen">
+        {{ statusLabel }} <ChevronDown :size="11" :stroke-width="2.25" />
+      </button>
+      <GlassMenu v-model:open="statusOpen" :anchor="statusBtn" align="right">
+        <template v-for="(s, i) in statuses" :key="i">
+          <div v-if="!s" class="gm-sep" />
+          <div v-else class="gm-item" @click="set('status', s.key)">
+            <span class="gm-check"><Check v-if="activeChips.status === s.key" :size="13" :stroke-width="2.5" /></span>{{ s.label }}
+          </div>
+        </template>
+      </GlassMenu>
 
-    <div class="chip-group">
-      <button 
-        v-for="c in colors" :key="c" 
-        class="chip" :class="{ active: activeChips.color === c }"
-        @click="setChip('color', c)"
-        :title="c === 'All' ? 'All Colors' : c.charAt(0).toUpperCase() + c.slice(1)"
-      >
-        <span v-if="c === 'All'">All Colors</span>
-        <span v-else class="color-indicator" :class="c"></span>
+      <button ref="colorBtn" class="picker" :class="{ set: activeChips.color !== 'All' }" @click="colorOpen = !colorOpen" title="Filter by colour tag">
+        <span v-if="activeChips.color !== 'All'" class="swatch" :class="activeChips.color" />
+        <span v-else class="swatch rainbow" />
+        <ChevronDown :size="11" :stroke-width="2.25" />
+      </button>
+      <GlassMenu v-model:open="colorOpen" :anchor="colorBtn" align="right">
+        <div class="gm-item" @click="set('color', 'All')">
+          <span class="gm-check"><Check v-if="activeChips.color === 'All'" :size="13" :stroke-width="2.5" /></span>Any Colour
+        </div>
+        <div class="gm-sep" />
+        <div v-for="c in colors" :key="c" class="gm-item" @click="set('color', c)">
+          <span class="gm-check"><Check v-if="activeChips.color === c" :size="13" :stroke-width="2.5" /></span>
+          <span class="swatch" :class="c" />{{ cap(c) }}
+        </div>
+      </GlassMenu>
+
+      <button class="picker icon" :class="{ starred: activeChips.starred }" @click="activeChips.starred = !activeChips.starred"
+              :title="activeChips.starred ? 'Showing starred only' : 'Show starred only'">
+        <Star :size="13" :stroke-width="2" :fill="activeChips.starred ? 'currentColor' : 'none'" />
+      </button>
+
+      <button v-if="anyActive" class="picker icon" @click="resetAll" title="Clear all filters">
+        <RotateCcw :size="13" :stroke-width="2" />
       </button>
     </div>
   </div>
 </template>
 
 <style scoped>
-.filter-bar {
-  display: flex;
-  align-items: center;
-  padding: 4px 16px;
-  background-color: var(--bg-main);
-  border-bottom: 1px solid var(--border);
-  gap: 12px;
-  overflow-x: auto;
+.filters {
+  display: flex; align-items: center; gap: 8px;
+  flex: 1; min-width: 0;
   user-select: none;
 }
 
-.filter-bar::-webkit-scrollbar { display: none; }
-
-.chip-group {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+.type-tabs {
+  display: flex; align-items: center; gap: 2px;
+  flex: 1; min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  /* overflow-x also clips vertically: leave room for the active tab's shadow
+     without changing the bar's height. */
+  padding: 4px 3px; margin: -4px -3px;
 }
+.type-tabs::-webkit-scrollbar { display: none; }
 
-.chip {
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--fg-muted);
-  padding: 2px 8px;
-  border-radius: 12px;
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  white-space: nowrap;
-  outline: none;
+.tab {
+  height: 26px; padding: 0 10px;
+  border: none; border-radius: 13px;
+  background: transparent; color: var(--fg-muted);
+  font: inherit; font-size: 12px; font-weight: 500;
+  white-space: nowrap; cursor: default;
+  transition: background 0.12s, color 0.12s;
 }
+.tab:hover { color: var(--fg-primary); background: var(--glass-hover); }
+.tab.active { color: var(--fg-primary); background: var(--segment-selected); box-shadow: var(--shadow-sm); }
 
-.chip-star { display: inline-flex; align-items: center; gap: 5px; }
-
-.chip:hover {
-  color: var(--fg-secondary);
-  background: var(--surface-hover);
+.pickers { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.picker {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 26px; padding: 0 8px 0 10px;
+  border: 0.5px solid var(--border); border-radius: 13px;
+  background: var(--bg-input); color: var(--fg-secondary);
+  font: inherit; font-size: 12px; font-weight: 500;
+  white-space: nowrap; cursor: default;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
+.picker:hover { background: var(--glass-hover); }
+.picker svg { opacity: 0.6; }
+.picker.set { color: var(--accent); border-color: var(--accent-border); background: var(--accent-muted); }
+.picker.set svg { opacity: 1; }
+.picker.icon { width: 26px; padding: 0; justify-content: center; }
+.picker.icon svg { opacity: 0.8; }
+.picker.starred { color: var(--warning); border-color: var(--warning); background: var(--warning-muted); }
 
-.chip.active {
-  background: var(--accent-muted);
-  color: var(--accent);
-  border-color: var(--accent-border);
-  font-weight: 600;
+.swatch {
+  display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+  box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.2);
 }
-
-.divider {
-  width: 1px;
-  height: 14px;
-  background: var(--border);
-  flex-shrink: 0;
-}
-
-.color-indicator {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-}
-/* Color-only chips are icon-only, so reduce padding */
-.chip:has(.color-indicator) { padding: 2px 6px; }
-.color-indicator.red    { background: #ef4444; }
-.color-indicator.orange { background: #f97316; }
-.color-indicator.yellow { background: #f59e0b; }
-.color-indicator.green  { background: #10b981; }
-.color-indicator.blue   { background: #3b82f6; }
-.color-indicator.purple { background: #8b5cf6; }
+.swatch.rainbow { background: conic-gradient(#ff3b30, #ff9500, #ffcc00, #34c759, #007aff, #af52de, #ff3b30); }
+.swatch.red    { background: #ff3b30; }
+.swatch.orange { background: #ff9500; }
+.swatch.yellow { background: #ffcc00; }
+.swatch.green  { background: #34c759; }
+.swatch.blue   { background: #007aff; }
+.swatch.purple { background: #af52de; }
 </style>

@@ -124,21 +124,21 @@ async def main():
         other = OpenProxyClient()
         await other.call("AGENT_SET_TOOLS", {"recording": False})
         await asyncio.sleep(0.5)
-        check("UI shows recording paused", (await page.toolbar())["recording"] == "Start Intercepting")
+        check("UI shows recording paused", (await page.toolbar())["recording"] == "Resume Recording (⌘⇧R)")
         await other.close()
         await asyncio.sleep(1.5)
         check("UI shows recording resumed after disconnect",
-              (await page.toolbar())["recording"] == "Pause Intercepting")
+              (await page.toolbar())["recording"] == "Pause Recording (⌘⇧R)")
 
         print("\n== a reload while an agent has recording paused ==")
         other = OpenProxyClient()
         await other.call("AGENT_SET_TOOLS", {"recording": False})
         await page.reload()
         check("after reload the UI shows recording paused",
-              (await page.toolbar())["recording"] == "Start Intercepting")
+              (await page.toolbar())["recording"] == "Resume Recording (⌘⇧R)")
 
         print("\n== the user re-toggles before the agent leaves ==")
-        click_record = "document.querySelector('[title*=Intercepting]').click(); return 1;"
+        click_record = "document.querySelector('.rec-btn').click(); return 1;"
         await page.h(click_record)          # user: on
         await asyncio.sleep(0.3)
         await page.h(click_record)          # user: off again, on purpose
@@ -147,7 +147,7 @@ async def main():
         await asyncio.sleep(1.5)
         check("the user's own off survives the agent leaving",
               (await tools(c))["recording"] is False
-              and (await page.toolbar())["recording"] == "Start Intercepting")
+              and (await page.toolbar())["recording"] == "Resume Recording (⌘⇧R)")
         await page.h(click_record)          # user resumes
         await asyncio.sleep(0.3)
         check("the user can resume", (await tools(c))["recording"] is True)

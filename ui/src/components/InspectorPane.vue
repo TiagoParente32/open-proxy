@@ -11,7 +11,8 @@ import { EditorView, keymap } from '@codemirror/view'
 import { EditorState } from '@codemirror/state'
 
 import CodeMirrorEditor from './CodeMirrorEditor.vue'
-import { selectedRequest, activeReqTab, activeResTab } from '../store.js'
+import { selectedRequest, activeReqTab, activeResTab, contextMenu, repeatRequest, openComposeModal, formatBytes, formatTime } from '../store.js'
+import { Link, Terminal, RotateCw, SquarePen, Check, Clock, ArrowUp, ArrowDown, Laptop, MousePointerClick } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import WebSocketInspector from './WebSocketInspector.vue'
 
@@ -35,9 +36,41 @@ const formatJson = (str) => {
 }
 
 const getMethodColor = (method) => {
-  const colors = { GET: 'var(--method-get)', POST: 'var(--method-post)', PUT: 'var(--method-put)', DELETE: 'var(--method-delete)', OPTIONS: 'var(--method-other)' }
+  const colors = { GET: 'var(--method-get)', POST: 'var(--method-post)', PUT: 'var(--method-put)', PATCH: 'var(--method-patch)', DELETE: 'var(--method-delete)', OPTIONS: 'var(--method-other)', HEAD: 'var(--method-other)' }
   return colors[method] || 'var(--fg-muted)'
 }
+
+const STATUS_TEXT = {
+  100: 'Continue', 101: 'Switching Protocols', 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content',
+  206: 'Partial Content', 301: 'Moved Permanently', 302: 'Found', 303: 'See Other', 304: 'Not Modified',
+  307: 'Temporary Redirect', 308: 'Permanent Redirect', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden',
+  404: 'Not Found', 405: 'Method Not Allowed', 408: 'Request Timeout', 409: 'Conflict', 410: 'Gone',
+  413: 'Payload Too Large', 415: 'Unsupported Media Type', 422: 'Unprocessable Entity', 429: 'Too Many Requests',
+  500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout',
+}
+const statusInfo = computed(() => {
+  const st = selectedRequest.value?.status
+  if (st === undefined || st === '...') return { tone: 'pending', text: 'Pending' }
+  const n = Number(st)
+  const tone = n >= 500 ? 's5' : n >= 400 ? 's4' : n >= 300 ? 's3' : n >= 200 ? 's2' : 's1'
+  return { tone, text: `${n} ${STATUS_TEXT[n] || ''}`.trim() }
+})
+
+// Query parameters for the Query tab
+const queryParams = computed(() => {
+  try {
+    const u = new URL(selectedRequest.value?.url)
+    return [...u.searchParams.entries()]
+  } catch { return [] }
+})
+
+// Inspector actions reuse the context-menu plumbing in the store
+const repeatSelected = () => {
+  if (!selectedRequest.value) return
+  contextMenu.value.request = selectedRequest.value
+  repeatRequest()
+}
+const editSelected = () => { if (selectedRequest.value) openComposeModal(selectedRequest.value) }
 
 // --- CODE GENERATION ENGINE ---
 const activeCodeLang = ref('cURL')
@@ -231,13 +264,35 @@ const getHexRows = (req, type) => {
     
     <div v-if="selectedRequest" style="height: 100%; display: flex; flex-direction: column;">
       
-      <div class="inspector-url-bar">
-        <span class="method-badge" :style="{ backgroundColor: getMethodColor(selectedRequest.method) + '20', color: getMethodColor(selectedRequest.method) }">
-          {{ selectedRequest.method }}
-        </span>
-        <span class="url-text" :title="selectedRequest.url">{{ selectedRequest.url }}</span>
-        <button class="url-action-btn" @click="copyUrl">{{ copyUrlLabel }}</button>
-        <button class="url-action-btn" @click="copyCurl">{{ copyCurlLabel }}</button>
+      <div class="summary">
+        <div class="sum-top">
+          <span class="sum-method" :style="{ color: getMethodColor(selectedRequest.method) }">{{ selectedRequest.method }}</span>
+          <span class="sum-url" :title="selectedRequest.url">{{ selectedRequest.url }}</span>
+          <div class="cap-group glass sum-actions">
+            <button class="cap-btn icon-only" @click="copyUrl" :title="copyUrlLabel">
+              <Check v-if="copyUrlLabel === 'Copied!'" :size="15" :stroke-width="2.25" class="ok" />
+              <Link v-else :size="15" :stroke-width="1.75" />
+            </button>
+            <button class="cap-btn icon-only" @click="copyCurl" :title="copyCurlLabel">
+              <Check v-if="copyCurlLabel === 'Copied!'" :size="15" :stroke-width="2.25" class="ok" />
+              <Terminal v-else :size="15" :stroke-width="1.75" />
+            </button>
+            <button class="cap-btn icon-only" @click="repeatSelected" title="Repeat request">
+              <RotateCw :size="15" :stroke-width="1.75" />
+            </button>
+            <button class="cap-btn icon-only" @click="editSelected" title="Edit and repeat">
+              <SquarePen :size="15" :stroke-width="1.75" />
+            </button>
+          </div>
+        </div>
+        <div class="sum-meta">
+          <span class="meta-status" :class="statusInfo.tone"><i />{{ statusInfo.text }}</span>
+          <span class="meta"><Clock :size="12" :stroke-width="2" />{{ selectedRequest.duration ? selectedRequest.duration + ' ms' : '—' }}</span>
+          <span class="meta" title="Request size"><ArrowUp :size="12" :stroke-width="2" />{{ formatBytes(selectedRequest.req_bytes) }}</span>
+          <span class="meta" title="Response size"><ArrowDown :size="12" :stroke-width="2" />{{ formatBytes(selectedRequest.res_bytes) }}</span>
+          <span class="meta" v-if="selectedRequest.client_ip"><Laptop :size="12" :stroke-width="2" />{{ selectedRequest.client_ip }}</span>
+          <span class="meta dim">{{ formatTime(selectedRequest.time) }}</span>
+        </div>
       </div>
 
       <div style="flex: 1; overflow: hidden; display: flex; flex-direction: column;">
@@ -249,9 +304,13 @@ const getHexRows = (req, type) => {
             <div class="inspector-panel">
               <div class="inspector-toolbar">
                 <span class="panel-title">Request</span>
-                <div class="panel-tabs"><span v-for="tab in ['Header', 'Body', 'Code', 'Hex']" :key="tab" @click="activeReqTab = tab" class="panel-tab" :class="{ active: activeReqTab === tab }">{{ tab }}</span></div>
+                <div class="panel-tabs"><span v-for="tab in ['Header', 'Query', 'Body', 'Code', 'Hex']" :key="tab" @click="activeReqTab = tab" class="panel-tab" :class="{ active: activeReqTab === tab }">{{ tab }}</span></div>
               </div>
               <div class="inspector-content">
+                <template v-if="activeReqTab === 'Query'">
+                  <table v-if="queryParams.length" class="kv-table"><tr v-for="([k, v], i) in queryParams" :key="i"><td class="kv-key">{{ k }}</td><td class="kv-value">{{ v }}</td></tr></table>
+                  <div v-else class="pane-empty">No query parameters</div>
+                </template>
                 <table v-if="activeReqTab === 'Header'" class="kv-table"><tr v-for="(value, key) in selectedRequest.req_headers" :key="key"><td class="kv-key">{{ key }}</td><td class="kv-value">{{ value }}</td></tr></table>
                 
                 <div v-if="activeReqTab === 'Body'" style="height: 100%; display: flex; justify-content: center; align-items: center; background: var(--bg-deepest);">
@@ -349,48 +408,68 @@ const getHexRows = (req, type) => {
       </div>
     </div>
     
-    <div v-else class="global-empty">Select a request to view details.</div>
+    <div v-else class="no-selection">
+      <MousePointerClick :size="28" :stroke-width="1.5" class="ns-icon" />
+      <span class="ns-title">No Request Selected</span>
+      <span class="ns-sub">Select a request in the list to inspect its headers, body and timing.</span>
+    </div>
     
   </div>
 </template>
 
 <style scoped>
-.detail-container { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+.detail-container { display: flex; flex-direction: column; height: 100%; overflow: hidden; background: var(--bg-main); }
+
+/* ── Summary header ── */
+.summary { padding: 10px 12px 8px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
+.sum-top { display: flex; align-items: center; gap: 10px; }
+.sum-method { font-weight: 700; font-size: 12px; letter-spacing: 0.02em; flex-shrink: 0; }
+.sum-url {
+  flex: 1; min-width: 0;
+  font-family: var(--font-mono); font-size: 12px; color: var(--fg-primary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  user-select: text;
+}
+.sum-actions { flex-shrink: 0; }
+.sum-actions .ok { color: var(--success); }
+.sum-meta { display: flex; align-items: center; gap: 14px; margin-top: 6px; font-size: 11.5px; color: var(--fg-muted); flex-wrap: wrap; }
+.meta { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.meta.dim { margin-left: auto; color: var(--fg-placeholder); }
+.meta-status { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.meta-status i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.meta-status.s1, .meta-status.pending { color: var(--fg-muted); }
+.meta-status.s2 { color: var(--success); }
+.meta-status.s3 { color: var(--accent); }
+.meta-status.s4 { color: var(--warning); }
+.meta-status.s5 { color: var(--error); }
+
+.pane-empty { padding: 24px; text-align: center; font-size: 12px; color: var(--fg-muted); }
+
+.no-selection {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; color: var(--fg-muted); user-select: none; text-align: center; padding: 24px;
+}
+.ns-icon { opacity: 0.4; margin-bottom: 6px; }
+.ns-title { font-size: 15px; font-weight: 600; color: var(--fg-secondary); }
+.ns-sub { font-size: 12.5px; max-width: 300px; line-height: 1.5; }
 .inspector-panel { display: flex; flex-direction: column; height: 100%; background: var(--bg-main); }
-.inspector-toolbar { display: flex; align-items: center; gap: 16px; padding: 0 12px; background-color: var(--bg-sidebar); border-bottom: 1px solid var(--border); height: 32px; flex-shrink: 0; }
-.panel-title { font-size: 12px; font-weight: 700; color: var(--fg-secondary); }
-.panel-tabs { display: flex; gap: 12px; font-size: 11px; font-weight: 500; color: var(--fg-muted); height: 100%; }
-.panel-tab { cursor: pointer; display: flex; align-items: center; border-bottom: 2px solid transparent; transition: color 0.2s; }
-.panel-tab:hover { color: var(--fg-secondary); }
-.panel-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+.inspector-toolbar { display: flex; align-items: center; gap: 12px; padding: 0 12px; background-color: var(--bg-main); border-bottom: 1px solid var(--border-subtle); height: 38px; flex-shrink: 0; }
+.panel-title { font-size: 12px; font-weight: 600; color: var(--fg-secondary); }
+/* Native-style segmented control */
+.panel-tabs { display: flex; gap: 1px; padding: 2px; border-radius: 7px; background: var(--segment-bg); font-size: 11.5px; font-weight: 500; color: var(--fg-secondary); }
+.panel-tab { cursor: default; display: flex; align-items: center; height: 20px; padding: 0 10px; border-radius: 5px; transition: background 0.12s, color 0.12s; }
+.panel-tab:hover:not(.active) { background: var(--surface-hover); }
+.panel-tab.active { background: var(--segment-selected); color: var(--fg-primary); box-shadow: var(--shadow-sm); }
 
 .inspector-content { flex: 1; overflow-y: auto; display: flex; flex-direction: column; }
 .kv-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; }
 .kv-table tr { border-bottom: 1px solid var(--border-subtle); }
-.kv-table td { padding: 8px 16px !important; vertical-align: top; word-wrap: break-word; }
-.kv-key { width: 30%; color: var(--fg-muted); font-weight: 500; text-align: left; border-right: 1px solid var(--border); }
-.kv-value { width: 70%; color: var(--fg-secondary); font-family: 'Consolas', monospace; text-align: left; }
+.kv-table td { padding: 6px 12px !important; vertical-align: top; word-wrap: break-word; line-height: 1.45; }
+.kv-table tr:hover { background: var(--surface-hover); }
+.kv-key { width: 30%; color: var(--fg-muted); font-weight: 500; text-align: left; border-right: 1px solid var(--border-subtle); }
+.kv-value { width: 70%; color: var(--fg-secondary); font-family: var(--font-mono); font-size: 11.5px; text-align: left; word-break: break-all; }
 
-.inspector-url-bar {
-  display: flex; align-items: center; gap: 12px;
-  padding: 8px 16px; background: var(--bg-sidebar);
-  border-bottom: 1px solid var(--border); flex-shrink: 0;
-}
-.url-text { 
-  font-family: monospace; 
-  font-size: 12px; 
-  color: var(--fg-secondary); 
-  user-select: text;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis; 
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-}
-.method-badge { padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 10px; }
-.url-action-btn { background: var(--accent); color: #fff; border: none; padding: 3px 10px; border-radius: 4px; font-size: 11px; font-weight: bold; cursor: pointer; transition: background 0.2s; flex-shrink: 0; white-space: nowrap; }
-.url-action-btn:hover { background: var(--accent-hover); }
+.method-badge { padding: 1px 6px; border-radius: var(--radius-sm); font-weight: 700; font-size: 10px; letter-spacing: 0.02em; flex-shrink: 0; }
 
 .code-tab-container { height: 100%; display: flex; flex-direction: column; }
 .code-toolbar { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; background: var(--bg-main); border-bottom: 1px solid var(--border); flex-shrink: 0; }
@@ -399,7 +478,7 @@ const getHexRows = (req, type) => {
 .lang-pill { background: transparent; border: 1px solid transparent; color: var(--fg-muted); padding: 4px 10px; border-radius: 4px; font-size: 11px; font-weight: 500; cursor: pointer; transition: all 0.2s; white-space: nowrap;}
 .lang-pill:hover { color: var(--fg-secondary); background: var(--surface-hover); }
 .lang-pill.active { background: var(--bg-active); color: var(--fg-primary); border-color: var(--border); }
-.copy-btn { background: var(--accent); color: #fff; border: none; padding: 4px 12px; border-radius: 4px; font-size: 11px; font-weight: bold; cursor: pointer; transition: background 0.2s; min-width: 60px; text-align: center; flex-shrink: 0; }
+.copy-btn { background: var(--accent); color: #fff; border: none; height: 24px; padding: 0 12px; border-radius: var(--radius-md); font-size: 11px; font-weight: 600; cursor: pointer; transition: background 0.2s; min-width: 60px; text-align: center; flex-shrink: 0; }
 .copy-btn:hover { background: var(--accent-hover); }
 
 
@@ -412,7 +491,7 @@ const getHexRows = (req, type) => {
   flex-direction: column;
   height: 100%;
   background-color: var(--bg-deepest);
-  font-family: 'Consolas', monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
 }
 
@@ -512,7 +591,7 @@ const getHexRows = (req, type) => {
   padding: 0 8px !important;
   height: 22px !important; /* Exact same height as your toolbar pills! */
   font-size: 11px !important;
-  font-family: 'Consolas', monospace !important;
+  font-family: var(--font-mono) !important;
   outline: none !important;
   min-width: 160px !important;
   box-shadow: inset 0 1px 2px rgba(0,0,0,0.3) !important;
@@ -520,7 +599,7 @@ const getHexRows = (req, type) => {
 }
 :deep(.cm-panel.cm-search .cm-textfield:focus) {
   border-color: var(--accent) !important;
-  box-shadow: 0 0 0 1px rgba(59,130,246,0.3), inset 0 1px 2px rgba(0,0,0,0.3) !important;
+  box-shadow: var(--focus-ring) !important;
 }
 
 /* Mimics .secondary-pill so the search UI matches the app's button style */

@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { Bot, History, ListChecks, ArrowUpRight, CircleHelp, Square } from '@lucide/vue'
 import {
   agentConnected, agentClients, agentScenario, latestAgentActivity, agentActivity,
   stopAgentScenario, showMcpSetupModal, closeAllModals,
@@ -76,9 +77,9 @@ const relTime = (at) => {
 <template>
   <!--
     Two weights on purpose. An agent merely being attached is informational, so
-    it gets a thin neutral strip. An agent actively altering traffic is the
+    it gets a quiet neutral capsule. An agent actively altering traffic is the
     state that makes people debug problems that aren't theirs, so it gets a
-    loud one that can't be dismissed while it's true.
+    loud warning-tinted one that can't be dismissed while it's true.
   -->
   <Transition name="agent-slide">
     <div
@@ -89,7 +90,9 @@ const relTime = (at) => {
       aria-live="polite"
     >
       <div class="agent-row">
-        <span class="agent-dot" :class="{ 'agent-dot--pulse': hasScenario }" aria-hidden="true"></span>
+        <span class="agent-icon" :class="{ 'agent-icon--pulse': hasScenario }" aria-hidden="true">
+          <Bot :size="14" :stroke-width="2" />
+        </span>
 
         <span class="agent-text">
           <template v-if="hasScenario">
@@ -105,42 +108,42 @@ const relTime = (at) => {
         <div class="agent-actions">
           <button
             v-if="agentActivity.length"
-            class="agent-btn agent-btn--ghost"
-            :class="{ 'agent-btn--on': showHistory }"
+            class="btn sm btn-plain"
+            :class="{ 'is-on': showHistory }"
             title="Recent agent actions"
             @click="showHistory = !showHistory"
           >
-            History
+            <History :size="13" />History
           </button>
           <button
             v-if="target"
-            class="agent-btn agent-btn--ghost"
+            class="btn sm btn-plain"
             :title="`Open ${target.label} to see and edit these rules`"
             @click="target.open()"
           >
-            Show rules
+            <ListChecks :size="13" />Show rules
           </button>
           <button
             v-else-if="latestAgentActivity?.surface"
-            class="agent-btn agent-btn--ghost"
+            class="btn sm btn-plain"
             @click="openActivitySurface"
           >
-            Show
+            <ArrowUpRight :size="13" />Show
           </button>
           <button
-            class="agent-btn agent-btn--ghost"
+            class="btn sm btn-plain"
             title="How the MCP integration works"
             @click="showMcpSetupModal = true"
           >
-            What's this?
+            <CircleHelp :size="13" />What's this?
           </button>
           <button
             v-if="hasScenario"
-            class="agent-btn agent-btn--stop"
+            class="btn sm agent-stop"
             title="Remove the agent's rules and restore your own"
             @click="stopAgentScenario"
           >
-            Stop
+            <Square :size="10" :stroke-width="0" fill="currentColor" />Stop
           </button>
         </div>
       </div>
@@ -158,54 +161,58 @@ const relTime = (at) => {
 <style scoped>
 .agent-bar {
   flex-shrink: 0;
-  font-size: 11px;
-  border-bottom: 1px solid var(--border);
+  margin: 2px 8px 6px;
+  border-radius: 12px;
+  font-size: 12px;
   user-select: none;
+  overflow: hidden;
 }
 
 .agent-bar--idle {
-  background: var(--bg-card);
+  background: var(--glass-hover);
   color: var(--fg-muted);
+  box-shadow: inset 0 0 0 0.5px var(--border-subtle);
 }
 
 .agent-bar--active {
   background: var(--warning-muted);
   color: var(--fg-primary);
-  border-bottom-color: var(--warning);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 45%, transparent);
 }
 
 .agent-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 10px;
-  min-height: 26px;
+  min-height: 32px;
+  padding: 3px 4px 3px 5px;
 }
 
-.agent-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--fg-muted);
-  flex-shrink: 0;
+.agent-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; flex-shrink: 0;
+  border-radius: 8px;
+  background: var(--glass-pressed);
+  color: var(--fg-secondary);
 }
 
-.agent-bar--active .agent-dot {
+.agent-bar--active .agent-icon {
   background: var(--warning);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
-.agent-dot--pulse {
-  animation: agent-pulse 2s ease-in-out infinite;
-}
+/* Pulsing halo on the icon tile while the agent is altering traffic */
+.agent-icon--pulse { animation: agent-pulse 2s ease-in-out infinite; }
 
 @keyframes agent-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
+  0%, 100% { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 0 0 0 color-mix(in srgb, var(--warning) 0%, transparent); }
+  50%      { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 0 0 4px color-mix(in srgb, var(--warning) 35%, transparent); }
 }
 
 /* Respect users who've asked the OS for less motion. */
 @media (prefers-reduced-motion: reduce) {
-  .agent-dot--pulse { animation: none; }
+  .agent-icon--pulse { animation: none; }
 }
 
 .agent-text {
@@ -216,9 +223,12 @@ const relTime = (at) => {
   white-space: nowrap;
 }
 
+.agent-text strong { font-weight: 600; }
+.agent-bar--idle .agent-text strong { color: var(--fg-secondary); }
+
 .agent-summary {
   color: var(--fg-secondary);
-  margin-left: 4px;
+  margin-left: 2px;
 }
 
 .agent-bar--idle .agent-summary {
@@ -227,51 +237,48 @@ const relTime = (at) => {
 
 .agent-actions {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: 2px;
   flex-shrink: 0;
 }
 
-.agent-btn {
-  font-size: 10px;
-  font-family: inherit;
-  padding: 2px 8px;
-  border-radius: 4px;
-  cursor: pointer;
-  border: 1px solid transparent;
-  background: transparent;
-  color: inherit;
-  white-space: nowrap;
-}
-
-.agent-btn--ghost {
-  border-color: var(--border);
-  color: var(--fg-secondary);
-}
-
-.agent-btn--ghost:hover {
-  background: var(--bg-hover);
-}
-
-.agent-btn--on {
-  background: var(--bg-active);
+.agent-actions .btn-plain.is-on {
+  background: var(--glass-pressed);
   color: var(--fg-primary);
+}
+
+.agent-stop {
+  margin-left: 4px;
+  background: var(--warning);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.agent-stop:hover {
+  background: var(--warning);
+  filter: brightness(1.08);
+}
+
+.agent-bar .btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 .agent-history {
   max-height: 140px;
   overflow-y: auto;
   border-top: 1px solid var(--border-subtle);
-  padding: 4px 10px 6px 25px;
+  padding: 6px 12px 8px 37px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .agent-history-row {
   display: flex;
   gap: 10px;
   align-items: baseline;
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--fg-secondary);
 }
 
@@ -287,21 +294,6 @@ const relTime = (at) => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.agent-btn--stop {
-  background: var(--warning);
-  color: #1a1b1c;
-  font-weight: 600;
-}
-
-.agent-btn--stop:hover {
-  filter: brightness(1.1);
-}
-
-.agent-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
 }
 
 .agent-slide-enter-active,

@@ -5,6 +5,7 @@ from server.bridge.ios_setup import IosSetupMixin
 from server.bridge.macos_proxy_control import MacProxyControlMixin
 from server.bridge.ws_handler import WsHandlerMixin
 from server.bridge.agent_api import AgentApiMixin
+from server.bridge.device_watch import DeviceWatchMixin
 
 
 # ProxyUIBridge is both the mitmproxy addon (added to DumpMaster in
@@ -21,5 +22,6 @@ class ProxyUIBridge(
     MacProxyControlMixin,
     WsHandlerMixin,
     AgentApiMixin,
+    DeviceWatchMixin,
 ):
     pass

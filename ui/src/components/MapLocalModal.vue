@@ -10,6 +10,11 @@ import { useRuleSidebar } from '../composables/useRuleSidebar'
 import { useRuleGroups } from '../composables/useRuleGroups'
 import RuleGroupList from './RuleGroupList.vue'
 import RuleGroupPicker from './RuleGroupPicker.vue'
+import DialogShell from './DialogShell.vue'
+import {
+  FileSymlink, Plus, Search, X, Trash2, Upload, Download, Bot, Info,
+  FolderOpen, Undo2, Copy, CircleStop,
+} from '@lucide/vue'
 
 import {
   showMapModal,
@@ -33,7 +38,10 @@ import {
 } from '../store.js'
 
 // --- 1. CORE REFS & COMPUTEDS ---
-const modalRef = ref(null)
+// The sheet element comes from DialogShell, for edge resizing and the
+// sidebar's maximum width.
+const shellRef = ref(null)
+const modalRef = computed(() => shellRef.value?.el)
 const { modalStyle, startResize } = useEdgeResize(modalRef, { minW: 600, minH: 420 })
 const extensions = computed(() => [json(), ...cmTheme.value, EditorView.lineWrapping])
 
@@ -350,6 +358,20 @@ const statusInputValue = ref('')
 const statusDropdownOpen = ref(false)
 const statusHighlightIndex = ref(-1)
 
+// The suggestions are teleported to <body> (so the sheet's clipping can't
+// cut off the menu), so they're placed under the input by hand.
+const statusInputEl = ref(null)
+const statusMenuStyle = ref({})
+const placeStatusMenu = () => {
+  const r = statusInputEl.value?.getBoundingClientRect()
+  if (!r) return
+  const h = 240
+  const below = r.bottom + 4
+  const top = below + h > window.innerHeight - 8 ? Math.max(8, r.top - h - 4) : below
+  statusMenuStyle.value = { left: `${r.left}px`, top: `${top}px` }
+}
+watch(statusDropdownOpen, (open) => { if (open) placeStatusMenu() })
+
 const statusSuggestions = computed(() => {
   const q = statusInputValue.value.trim()
   if (!q) return HTTP_STATUS_CODES
@@ -467,790 +489,512 @@ const browseFile = async () => {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="showMapModal" class="modal-overlay" @mousedown.self="saveAndApplyRules">
+  <DialogShell ref="shellRef" :open="showMapModal" @close="saveAndApplyRules"
+               title="Map Local" subtitle="Answer matching requests with a local response instead of the server's"
+               :icon="FileSymlink" width="1040px" height="680px" :dialog-style="modalStyle" flush>
+    <template #chrome>
+      <span v-for="d in ['n','ne','e','se','s','sw','w','nw']" :key="d" :class="['resize-edge', `resize-${d}`]"
+            @mousedown.prevent.stop="startResize(d, $event)" />
+    </template>
 
-      <div class="pm-split-modal" ref="modalRef" :style="modalStyle">
-        <span class="resize-edge resize-n"  @mousedown.prevent.stop="startResize('n',  $event)"></span>
-        <span class="resize-edge resize-ne" @mousedown.prevent.stop="startResize('ne', $event)"></span>
-        <span class="resize-edge resize-e"  @mousedown.prevent.stop="startResize('e',  $event)"></span>
-        <span class="resize-edge resize-se" @mousedown.prevent.stop="startResize('se', $event)"></span>
-        <span class="resize-edge resize-s"  @mousedown.prevent.stop="startResize('s',  $event)"></span>
-        <span class="resize-edge resize-sw" @mousedown.prevent.stop="startResize('sw', $event)"></span>
-        <span class="resize-edge resize-w"  @mousedown.prevent.stop="startResize('w',  $event)"></span>
-        <span class="resize-edge resize-nw" @mousedown.prevent.stop="startResize('nw', $event)"></span>
+    <template #header-actions>
+      <label class="ml-enable" :title="enableMapLocal ? 'Map Local is on' : 'Map Local is off'">
+        <span>Enabled</span>
+        <span class="switch sm" :class="{ on: enableMapLocal }" @click="enableMapLocal = !enableMapLocal" />
+      </label>
+    </template>
 
-        <div class="pm-sidebar" :style="{ width: sidebarWidth + 'px' }">
-          <span class="pm-sidebar-resizer" title="Drag to resize"
-                @mousedown.prevent.stop="startSidebarResize"></span>
-          <div class="pm-sidebar-header">
-            <strong style="color: var(--fg-secondary); font-size: 13px;">Map Local Rules</strong>
-            <button class="pm-add-btn" @click="addNewRule">+ Add</button>
+    <div class="dlg-split">
+      <!-- Rule list -->
+      <aside class="dlg-list ml-list" :style="{ width: sidebarWidth + 'px' }">
+        <span class="ml-list-resizer" title="Drag to resize" @mousedown.prevent.stop="startSidebarResize"></span>
+
+        <div class="dlg-list-head">
+          <span class="grow">Rules</span>
+          <button class="btn sm icon btn-plain" @click="addNewRule" title="Add rule"><Plus :size="15" :stroke-width="2" /></button>
+        </div>
+
+        <div class="ml-search">
+          <div class="search-field">
+            <Search :size="13" :stroke-width="2" />
+            <input v-model="ruleSearch" type="text" placeholder="Search" @keydown.esc.stop="ruleSearch = ''" />
+            <button v-if="ruleSearch" class="ml-search-clear" title="Clear search" @click="ruleSearch = ''">
+              <X :size="10" :stroke-width="3" />
+            </button>
           </div>
+        </div>
 
-          <div class="pm-search">
-            <input v-model="ruleSearch" type="text" class="pm-search-input"
-                   placeholder="Search rules..." @keydown.esc.stop="ruleSearch = ''" />
-            <button v-if="ruleSearch" class="pm-search-clear" title="Clear search"
-                    @click="ruleSearch = ''">&times;</button>
-          </div>
+        <div class="dlg-list-scroll">
+          <!--
+            Agent-owned mocks, shown above the user's own so it's obvious at a
+            glance that something else is intercepting. Same row, same editor
+            as the user's own rules — only the tint and the MCP tag differ, so
+            ownership is visible without the rule becoming a second-class one.
+          -->
+          <div v-if="agentMocks.length" class="ml-agent">
+            <div class="ml-agent-head">
+              <span class="badge warning ml-mcp">MCP</span>
+              <span class="ml-agent-owner" :title="`Installed by ${agentLabel}`">{{ agentLabel }}</span>
+            </div>
+            <div class="ml-agent-actions">
+              <button v-if="anyOverridden" class="btn sm btn-plain"
+                      title="Discard all your edits to these rules and use the agent's versions"
+                      @click="clearAgentRuleOverride(null, 'local')">Revert All</button>
+              <button class="btn sm btn-plain" title="Copy these rules into your own list, switched off"
+                      @click="adoptAgentScenario(agentScenario, { active: false })">Copy All</button>
+              <span class="grow" />
+              <button class="btn sm ml-stop" title="Remove the agent's rules and restore your own"
+                      @click="stopAgentScenario"><CircleStop :size="13" :stroke-width="2" />Stop</button>
+            </div>
 
-          <div class="pm-rule-list">
-            <!--
-              Agent-owned mocks, shown above the user's own so it's obvious at a
-              glance that something else is intercepting. Same row, same editor
-              as the user's own rules — only the tint and the MCP tag differ, so
-              ownership is visible without the rule becoming a second-class one.
-            -->
-            <template v-if="agentMocks.length">
-              <div class="pm-agent-header">
-                <span class="pm-agent-tag">MCP</span>
-                <span class="pm-agent-owner" :title="`Installed by ${agentLabel}`">{{ agentLabel }}</span>
-                <button v-if="anyOverridden" class="pm-agent-ghost"
-                        title="Discard all your edits to these rules and use the agent's versions"
-                        @click="clearAgentRuleOverride(null, 'local')">Revert all</button>
-                <button class="pm-agent-ghost" title="Copy these rules into your own list, switched off"
-                        @click="adoptAgentScenario(agentScenario, { active: false })">Copy all</button>
-                <button class="pm-agent-stop" title="Remove the agent's rules and restore your own"
-                        @click="stopAgentScenario">Stop</button>
+            <div v-for="m in filteredAgentMocks" :key="m.key"
+                 class="dlg-row ml-row ml-row--agent"
+                 :class="{ active: selectedAgentKey === m.key, disabled: m.active === false }"
+                 @click="selectAgentMock(m.key)">
+              <input type="checkbox" class="check" :checked="m.active !== false"
+                     :title="m.active !== false ? 'Switch this mock off' : 'Switch this mock back on'"
+                     @click.stop
+                     @change="e => agentRuleProxy(m.key, 'local').active = e.target.checked" />
+              <div class="dlg-row-text">
+                <span class="dlg-row-title" :title="m.label || m.pattern">{{ m.label || m.pattern }}</span>
+                <span class="ml-row-sub">
+                  <span class="ml-method" :class="`m-${(m.method||'ANY').toLowerCase()}`">{{ m.method || 'ANY' }}</span>
+                  <span class="ml-status" :class="getStatusClass(m.status)">{{ m.status }}</span>
+                  <span v-if="m.responses?.length" class="ml-tag" :title="describeMockExtras(m)">sequence</span>
+                  <span v-if="m.delay_ms" class="ml-tag" :title="describeMockExtras(m)">+{{ m.delay_ms }} ms</span>
+                  <span v-if="m.overridden?.length" class="ml-tag ml-tag--owned" title="You've taken over this rule">edited</span>
+                </span>
               </div>
+              <span class="ml-agent-dot" aria-hidden="true" :title="`Owned by ${agentLabel}`"></span>
+            </div>
+          </div>
 
-              <div v-for="m in filteredAgentMocks" :key="m.key"
-                   class="pm-rule-item pm-rule-item--agent"
-                   :class="{ active: selectedAgentKey === m.key }"
-                   @click="selectAgentMock(m.key)">
-
-                <label class="pm-checkbox-container" @click.stop>
-                  <input type="checkbox" :checked="m.active !== false"
-                         :title="m.active !== false ? 'Switch this mock off' : 'Switch this mock back on'"
-                         @change="e => agentRuleProxy(m.key, 'local').active = e.target.checked" />
-                  <span class="pm-checkmark"></span>
-                </label>
-
-                <div class="pm-rule-text-stack">
-                  <span class="pm-rule-pattern" :title="m.label || m.pattern">
-                    {{ m.label || m.pattern }}
+          <RuleGroupList :ctl="groupsCtl" :selected-id="selectedRuleId"
+                         :filter="matchesSearch" :searching="!!ruleSearch.trim()"
+                         @deleted="onGroupDeleted" @delete-rule="deleteRule" @select="selectedRuleId = $event">
+            <template #row="{ rule }">
+              <div class="dlg-row ml-row" :class="{ active: selectedRuleId === rule.id, disabled: !rule.active }"
+                   @click="selectedRuleId = rule.id">
+                <input type="checkbox" class="check" v-model="rule.active" @click.stop />
+                <div class="dlg-row-text">
+                  <span class="dlg-row-title" :title="rule.label || rule.pattern">
+                    {{ rule.label || rule.pattern || 'New Rule' }}
                   </span>
-                  <span class="pm-rule-subtext">
-                    <span class="pm-method-badge" :class="`method-${(m.method||'ANY').toLowerCase()}`">{{ m.method || 'ANY' }}</span>
-                    <span class="pm-agent-status">&rarr; {{ m.status }}</span>
-                    <span v-if="m.responses?.length" class="pm-extra" :title="describeMockExtras(m)">sequence</span>
-                    <span v-if="m.delay_ms" class="pm-extra" :title="describeMockExtras(m)">+{{ m.delay_ms }} ms</span>
-                    <span v-if="m.overridden?.length" class="pm-owned" title="You've taken over this rule">edited</span>
+                  <span class="ml-row-sub">
+                    <span class="ml-method" :class="`m-${(rule.method||'ANY').toLowerCase()}`">{{ rule.method || 'ANY' }}</span>
+                    <span class="ml-status" :class="getStatusClass(rule.status)">{{ rule.status }}</span>
+                    <span v-if="rule.delay_ms" class="ml-tag" :title="`Served after a ${rule.delay_ms} ms delay`">+{{ rule.delay_ms }} ms</span>
+                    <span v-if="rule.label" class="ml-row-pattern">{{ rule.pattern }}</span>
                   </span>
                 </div>
-
-                <span class="pm-agent-dot" aria-hidden="true" :title="`Owned by ${agentLabel}`"></span>
-              </div>
-
-              <div class="pm-agent-divider"></div>
-            </template>
-
-            <RuleGroupList :ctl="groupsCtl" :selected-id="selectedRuleId"
-                           :filter="matchesSearch" :searching="!!ruleSearch.trim()"
-                           @deleted="onGroupDeleted" @delete-rule="deleteRule" @select="selectedRuleId = $event">
-              <template #row="{ rule }">
-                <div class="pm-rule-item" :class="{ active: selectedRuleId === rule.id }"
-                     @click="selectedRuleId = rule.id">
-
-                  <label class="pm-checkbox-container" @click.stop>
-                    <input type="checkbox" v-model="rule.active" />
-                    <span class="pm-checkmark"></span>
-                  </label>
-
-                  <div class="pm-rule-text-stack">
-                    <span class="pm-rule-pattern" :title="rule.label || rule.pattern">
-                      {{ rule.label || rule.pattern || 'New Rule' }}
-                    </span>
-                    <span class="pm-rule-subtext">
-                      <span class="pm-method-badge" :class="`method-${(rule.method||'ANY').toLowerCase()}`">{{ rule.method || 'ANY' }}</span>
-                      <span v-if="rule.delay_ms" class="pm-extra" :title="`Served after a ${rule.delay_ms} ms delay`">+{{ rule.delay_ms }} ms</span>
-                      <span v-if="rule.label">{{ rule.pattern }}</span>
-                    </span>
-                  </div>
-
-                  <button class="pm-rule-del" @click.stop="deleteRule(rule.id)" title="Delete Rule">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                      stroke-linecap="round" stroke-linejoin="round">
-                      <polyline points="3 6 5 6 21 6"></polyline>
-                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                      <line x1="10" y1="11" x2="10" y2="17"></line>
-                      <line x1="14" y1="11" x2="14" y2="17"></line>
-                    </svg>
+                <div class="dlg-row-actions">
+                  <button class="btn sm icon btn-plain danger" @click.stop="deleteRule(rule.id)" title="Delete rule">
+                    <Trash2 :size="13" />
                   </button>
                 </div>
-              </template>
-            </RuleGroupList>
+              </div>
+            </template>
+          </RuleGroupList>
 
-            <div v-if="ruleSearch && (mapLocalRules.length || agentMocks.length) && !filteredRules.length && !filteredAgentMocks.length"
-                 class="empty-state">
-              No rules match "{{ ruleSearch }}".
-            </div>
-
-            <div v-if="mapLocalRules.length === 0 && !mapLocalGroups.length" class="empty-state">
-              <template v-if="agentMocks.length">
-                No rules of your own — the rules above belong to {{ agentLabel }}.
-              </template>
-              <template v-else>
-                No rules yet. Click + to create your first Map Local rule,
-                or <a class="pm-agent-link" @click="showMcpSetupModal = true">let an AI agent drive them</a>.
-              </template>
-            </div>
+          <div v-if="ruleSearch && (mapLocalRules.length || agentMocks.length) && !filteredRules.length && !filteredAgentMocks.length"
+               class="dlg-empty ml-list-empty">
+            <span class="dlg-empty-sub">No rules match “{{ ruleSearch }}”.</span>
           </div>
 
-          <div class="pm-sidebar-footer">
-            <div class="toggle" @click="enableMapLocal = !enableMapLocal" :class="{ active: enableMapLocal }">
-              <span class="toggle-label">Enable Map Local</span>
-              <div class="switch"></div>
-            </div>
-            <div class="pm-divider-horizontal"></div>
-            <div style="display: flex; gap: 8px;">
-              <button class="ghost-btn" style="flex: 1; justify-content: center;"
-                @click="exportRules(mapLocalRules, 'OpenProxy_MapLocal', mapLocalGroups)">Export</button>
-              <div class="ghost-btn" style="position: relative; overflow: hidden; flex: 1; justify-content: center;">
-                Import
-                <input type="file" accept=".json" 
-                  style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;"
-                  @change="(e) => importRules(e, mapLocalRules, mapLocalGroups)" />
-              </div>
-            </div>
+          <div v-if="mapLocalRules.length === 0 && !mapLocalGroups.length" class="dlg-empty ml-list-empty">
+            <template v-if="agentMocks.length">
+              <span class="dlg-empty-sub">No rules of your own — the rules above belong to {{ agentLabel }}.</span>
+            </template>
+            <template v-else>
+              <span class="dlg-empty-sub">
+                No rules yet. Add one to serve a local response,
+                or <a class="link" @click="showMcpSetupModal = true">let an AI agent drive them</a>.
+              </span>
+              <button class="btn sm btn-tinted" @click="addNewRule"><Plus :size="13" :stroke-width="2.25" />Add Rule</button>
+            </template>
           </div>
         </div>
 
-        <div class="pm-main-area">
-          <div v-if="activeRule" style="display: flex; flex-direction: column; height: 100%;">
-            <div class="pm-header">
-              <strong class="pm-title">
-                <span v-if="isAgentRule" class="pm-agent-tag">MCP</span>
-                Mock Response Editor
-              </strong>
-              <button class="pm-close-btn" @click="saveAndApplyRules">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-                  <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-                </svg>
-              </button>
-            </div>
+        <div class="dlg-list-foot">
+          <button class="btn sm btn-plain" @click="exportRules(mapLocalRules, 'OpenProxy_MapLocal', mapLocalGroups)"><Upload :size="13" />Export</button>
+          <label class="btn sm btn-plain">
+            <Download :size="13" />Import
+            <input type="file" accept=".json" hidden @change="(e) => importRules(e, mapLocalRules, mapLocalGroups)" />
+          </label>
+        </div>
+      </aside>
 
-            <!-- Ownership is a property of the rule, not a different editor. -->
-            <div v-if="isAgentRule" class="pm-agent-notice">
-              Installed by <strong>{{ agentLabel }}</strong>. Anything you change here is yours
-              from now on — it's re-applied on top of the agent's rule every time it reinstalls
-              this scenario, so its next run won't quietly undo your edit.
-            </div>
-            <!-- Behaviour this editor can't express: say it rather than hide it,
-                 or the traffic table shows statuses the status box doesn't. -->
-            <div v-if="ruleExtras" class="pm-extras-notice">
-              <strong>{{ ruleExtras }}.</strong>
-              The status and body below are the base response; the sequence was set by an agent
-              and can't be edited here.
-            </div>
+      <!-- Rule editor -->
+      <section class="dlg-detail ml-detail">
+        <template v-if="activeRule">
+          <!-- Ownership is a property of the rule, not a different editor. -->
+          <div v-if="isAgentRule" class="notice warning ml-notice">
+            <Bot :size="15" :stroke-width="2" />
+            <span>
+              Installed by <strong>{{ agentLabel }}</strong>. Your edits here are kept — they're
+              re-applied whenever the agent reinstalls this scenario.
+            </span>
+          </div>
+          <!-- Behaviour this editor can't express: say it rather than hide it,
+               or the traffic table shows statuses the status box doesn't. -->
+          <div v-if="ruleExtras" class="notice ml-notice">
+            <Info :size="15" :stroke-width="2" />
+            <span>
+              <strong>{{ ruleExtras }}</strong> set by an agent; below is the base response.
+            </span>
+          </div>
 
-            <div class="pm-name-row">
-              <div class="pm-label-container" style="flex: 1; min-width: 0;">
-                <span class="pm-routing-label">
-                  Rule Name (Optional)
-                  <span v-if="isOverridden('label')" class="pm-owned">yours</span>
-                </span>
-                <input type="text" v-model="activeRule.label" class="pm-routing-input"
-                  placeholder="e.g., Get User Profile Mock" />
-              </div>
+          <!-- Two dense rows, no label column: the body editor is the point of
+               this pane. Edits the user owns on an agent rule get the accent bar. -->
+          <div class="ml-fields">
+            <div class="ml-fields-row">
+              <input type="text" v-model="activeRule.label" class="input ml-name"
+                     :class="{ 'ml-owned-input': isOverridden('label') }"
+                     placeholder="Name (optional)" title="Name" />
               <!-- Agent rules live outside the user's list, so they can't be grouped. -->
-              <div v-if="!isAgentRule" class="pm-label-container">
-                <span class="pm-routing-label">Group</span>
+              <div v-if="!isAgentRule" class="ml-group" title="Group">
                 <RuleGroupPicker :rule="activeRule" :ctl="groupsCtl" size="field" />
               </div>
-              <div class="pm-label-container">
-                <span class="pm-routing-label">
-                  Delay (ms)<span v-if="isOverridden('delay_ms')" class="pm-owned">yours</span>
-                </span>
+              <div class="ml-status-field" title="Response status">
+                <input
+                  ref="statusInputEl"
+                  type="text"
+                  class="input mono ml-status-input"
+                  :class="[statusInputClass, { 'ml-owned-input': isOverridden('status') }]"
+                  :value="statusInputValue"
+                  @input="onStatusInput"
+                  @focus="onStatusFocus"
+                  @blur="onStatusBlur"
+                  @keydown="onStatusKeydown"
+                  autocomplete="off"
+                />
+                <span class="ml-status-text">{{ HTTP_STATUS_CODES.find(s => s.code === activeRule.status)?.label }}</span>
+              </div>
+              <div class="ml-delay">
                 <input type="number" min="0" :max="MAX_DELAY_MS" step="50" placeholder="0"
-                  v-model.number="delayMs" class="pm-routing-input pm-delay-input"
-                  :class="{ 'pm-owned-input': isOverridden('delay_ms') }"
-                  title="Hold the mocked response this long before serving it, on top of any throttle"
-                  @blur="onDelayBlur" />
+                       v-model.number="delayMs" class="input mono ml-delay-input"
+                       :class="{ 'ml-owned-input': isOverridden('delay_ms') }"
+                       title="Delay: hold the mocked response this long before serving it, on top of any throttle"
+                       @blur="onDelayBlur" />
+                <span class="ml-unit">ms delay</span>
               </div>
             </div>
-
-            <div class="pm-omnibar-container">
-              <div class="pm-omnibar">
-                <div class="pm-method-wrapper" style="position: relative;">
-                  <div class="pm-method-display" :class="(activeRule.method||'ANY').toLowerCase()"
-                    @click="showMethodMenu = !showMethodMenu">
-                    {{ activeRule.method || 'ANY' }}
-                    <svg class="pm-chevron" viewBox="0 0 24 24" width="12" height="12">
-                      <path d="M7 10l5 5 5-5z" fill="currentColor"/>
-                    </svg>
-                  </div>
-                  <div v-if="showMethodMenu" class="pm-dropdown-overlay" @click.stop="showMethodMenu = false"></div>
-                  <div v-if="showMethodMenu" class="pm-method-dropdown">
-                    <div v-for="m in ['ANY', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']" :key="m"
-                      class="pm-method-option" :class="m.toLowerCase()" @click="selectMethod(m)">
-                      {{ m }}
-                    </div>
-                  </div>
-                </div>
-                <div class="pm-divider"></div>
-                <input type="text" v-model="activeRule.pattern" class="pm-url-input"
-                  :class="{ 'pm-owned-input': isOverridden('pattern') }"
-                  placeholder="e.g., api.example.com/*" @input="syncPatternToParams" />
-                <div class="pm-divider"></div>
-                <div class="pm-status-wrapper" style="position: relative;">
-                  <span class="pm-status-label">
-                    Status<span v-if="isOverridden('status')" class="pm-owned">yours</span>
-                  </span>
-                  <input
-                    type="text"
-                    class="pm-status-input"
-                    :class="statusInputClass"
-                    :value="statusInputValue"
-                    @input="onStatusInput"
-                    @focus="onStatusFocus"
-                    @blur="onStatusBlur"
-                    @keydown="onStatusKeydown"
-                    autocomplete="off"
-                  />
-                  <div v-if="statusDropdownOpen && statusSuggestions.length" class="pm-status-dropdown">
-                    <div
-                      v-for="(s, i) in statusSuggestions"
-                      :key="s.code"
-                      class="pm-status-option"
-                      :class="{ highlighted: i === statusHighlightIndex }"
-                      @mousedown.prevent="selectStatus(s.code)"
-                    >
-                      <span class="pm-status-code" :class="getStatusClass(s.code)">{{ s.code }}</span>
-                      <span class="pm-status-desc">{{ s.label }}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
+            <div class="ml-fields-row">
+              <select class="select ml-method-select" :class="`m-${(activeRule.method||'ANY').toLowerCase()}`"
+                      :value="activeRule.method || 'ANY'" title="Method"
+                      @change="selectMethod($event.target.value)">
+                <option v-for="m in ['ANY', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']" :key="m" :value="m">{{ m }}</option>
+              </select>
+              <input type="text" v-model="activeRule.pattern" class="input mono ml-pattern"
+                     :class="{ 'ml-owned-input': isOverridden('pattern') }"
+                     placeholder="URL pattern — e.g. api.example.com/*" title="URL pattern" @input="syncPatternToParams" />
             </div>
+          </div>
 
-            <div class="pm-tabs">
-
-              <span class="pm-tab" :class="{ active: activeTab === 'Body' }" @click="activeTab = 'Body'">
-                Body<span v-if="isOverridden('body') || isOverridden('file_path')" class="pm-owned-dot" title="You've edited this"></span>
-              </span>
-              <span class="pm-tab" :class="{ active: activeTab === 'Params' }"
-                @click="activeTab = 'Params'">Params</span>
-              <span class="pm-tab" :class="{ active: activeTab === 'Req Headers' }"
-                @click="activeTab = 'Req Headers'">
-                Request Headers<span v-if="isOverridden('req_headers_mod')" class="pm-owned-dot" title="You've edited this"></span>
-              </span>
-              <span class="pm-tab" :class="{ active: activeTab === 'Res Headers' }"
-                @click="activeTab = 'Res Headers'">
-                Response Headers<span v-if="isOverridden('headers')" class="pm-owned-dot" title="You've edited this"></span>
-              </span>
-            </div>
-
-            <div class="pm-editor-area">
-              <div v-if="activeTab === 'Body'" class="pm-editor-wrapper">
-                <div class="pm-body-source-bar">
-                  <span class="pm-helper-text" style="margin: 0;">Response Body</span>
-                  <div class="pm-source-toggle">
-                    <button
-                      class="pm-source-btn"
-                      :class="{ active: (activeRule.body_source || 'inline') === 'inline' }"
-                      @click="activeRule.body_source = 'inline'; activeRule.file_path = ''"
-                    >Inline</button>
-                    <button
-                      class="pm-source-btn"
-                      :class="{ active: activeRule.body_source === 'file' }"
-                      @click="activeRule.body_source = 'file'"
-                    >File</button>
-                  </div>
-                </div>
-
-                <div v-if="(activeRule.body_source || 'inline') === 'inline'" style="flex:1; display:flex; flex-direction:column; overflow:hidden;">
-                  <CodeMirrorEditor v-model="activeRule.body" :extensions="extensions" class="pm-codemirror" />
-                </div>
-
-                <div v-else class="pm-file-picker">
-                  <div class="pm-file-row">
-                    <input
-                      type="text"
-                      class="pm-file-input"
-                      v-model="activeRule.file_path"
-                      placeholder="No file selected…"
-                      readonly
-                    />
-                    <button class="pm-browse-btn" @click="browseFile">Browse…</button>
-                  </div>
-                  <p class="pm-file-hint">
-                    Select any file on disk (.json, .png, .jpg, .html, …). The Content-Type will be
-                    detected automatically from the file extension unless you override it in the Headers tab.
-                  </p>
-                  <p v-if="activeRule.file_path" class="pm-file-path-display">
-                    {{ activeRule.file_path }}
-                  </p>
-                </div>
-              </div>
-              <div v-if="activeTab === 'Params'" class="pm-editor-wrapper">
-                <div class="pm-helper-text">Query Parameters</div>
-                <div class="pm-params-container">
-                  <div class="pm-kv-table">
-                    <div class="pm-kv-head">
-                      <span class="pm-kv-head-cell">Key</span>
-                      <span class="pm-kv-head-cell">Value</span>
-                      <span></span>
-                    </div>
-                    <div class="pm-kv-row" v-for="(param, index) in queryParams" :key="index">
-                      <input type="text" v-model="param.key" placeholder="e.g. page" class="pm-kv-input"
-                        @input="syncParamsToPattern(); checkParamRow(index)" />
-                      <input type="text" v-model="param.value" placeholder="e.g. 1" class="pm-kv-input pm-kv-input-last"
-                        @input="syncParamsToPattern()" />
-                      <button class="pm-kv-del" @click="removeParamRow(index)" title="Remove">
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div v-if="activeTab === 'Res Headers'" class="pm-editor-wrapper">
-                <div class="pm-helper-text">Response Headers — sent back in the mock response</div>
-                <div class="pm-params-container">
-                  <div class="pm-kv-table">
-                    <div class="pm-kv-head">
-                      <span class="pm-kv-head-cell">Header Name</span>
-                      <span class="pm-kv-head-cell">Value</span>
-                      <span></span>
-                    </div>
-                    <div class="pm-kv-row" v-for="(header, index) in responseHeaders" :key="index">
-                      <input type="text" v-model="header.key" placeholder="e.g. Content-Type" class="pm-kv-input"
-                        @input="syncHeadersToRule(); checkHeaderRow(index)" />
-                      <input type="text" v-model="header.value" placeholder="e.g. application/json" class="pm-kv-input pm-kv-input-last"
-                        @input="syncHeadersToRule()" />
-                      <button class="pm-kv-del" @click="removeHeaderRow(index)" title="Remove">
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div v-if="activeTab === 'Req Headers'" class="pm-editor-wrapper">
-                <div class="pm-helper-text">Request Headers — override headers on the intercepted request</div>
-                <div class="pm-params-container">
-                  <div class="pm-kv-table">
-                    <div class="pm-kv-head">
-                      <span class="pm-kv-head-cell">Header Name</span>
-                      <span class="pm-kv-head-cell">Value</span>
-                      <span></span>
-                    </div>
-                    <div class="pm-kv-row" v-for="(header, index) in reqHeadersMod" :key="index">
-                      <input type="text" v-model="header.key" placeholder="e.g. os" class="pm-kv-input"
-                        @input="syncReqHeadersToRule(); checkReqHeaderRow(index)" />
-                      <input type="text" v-model="header.value" placeholder="e.g. android" class="pm-kv-input pm-kv-input-last"
-                        @input="syncReqHeadersToRule()" />
-                      <button class="pm-kv-del" @click="removeReqHeaderRow(index)" title="Remove">
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!--
-              An agent's rule is already live, so there's nothing to save — the
-              footer offers the two things that are actually useful instead.
-            -->
-            <div v-if="isAgentRule" class="pm-footer">
-              <button v-if="selectedAgentMock.overridden?.length"
-                      class="pm-btn-cancel"
-                      title="Discard your edits and use the agent's version again"
-                      @click="clearAgentRuleOverride(selectedAgentMock.key, 'local')">
-                Revert to agent's version
+          <div class="ml-tabbar">
+            <div class="seg">
+              <button class="seg-item" :class="{ active: activeTab === 'Body' }" @click="activeTab = 'Body'">
+                Body<span v-if="isOverridden('body') || isOverridden('file_path')" class="ml-owned-dot" title="You've edited this"></span>
               </button>
-              <button class="pm-btn-cancel" @click="copyAgentRuleToMine">Copy to my rules</button>
-              <button class="pm-btn-execute" @click="showMapModal = false">Done</button>
+              <button class="seg-item" :class="{ active: activeTab === 'Params' }" @click="activeTab = 'Params'">Query</button>
+              <button class="seg-item" :class="{ active: activeTab === 'Req Headers' }" @click="activeTab = 'Req Headers'">
+                Request Headers<span v-if="isOverridden('req_headers_mod')" class="ml-owned-dot" title="You've edited this"></span>
+              </button>
+              <button class="seg-item" :class="{ active: activeTab === 'Res Headers' }" @click="activeTab = 'Res Headers'">
+                Response Headers<span v-if="isOverridden('headers')" class="ml-owned-dot" title="You've edited this"></span>
+              </button>
             </div>
-            <div v-else class="pm-footer">
-              <button class="pm-btn-cancel" @click="showMapModal = false">Cancel</button>
-              <button class="pm-btn-execute" @click="saveAndApplyRules">Save & Apply</button>
+            <span class="grow" />
+            <div v-if="activeTab === 'Body'" class="seg ml-source">
+              <button class="seg-item" :class="{ active: (activeRule.body_source || 'inline') === 'inline' }"
+                      @click="activeRule.body_source = 'inline'; activeRule.file_path = ''">Inline</button>
+              <button class="seg-item" :class="{ active: activeRule.body_source === 'file' }"
+                      @click="activeRule.body_source = 'file'">File</button>
             </div>
           </div>
 
-          <div v-else class="pm-main-empty">
-            Select or create a rule to edit.
+          <!-- Body -->
+          <template v-if="activeTab === 'Body'">
+            <div v-if="(activeRule.body_source || 'inline') === 'inline'" class="editor-well ml-editor">
+              <CodeMirrorEditor v-model="activeRule.body" :extensions="extensions" class="ml-codemirror" />
+            </div>
+
+            <div v-else class="form-section ml-file">
+              <div class="form-group">
+                <div class="form-row">
+                  <span class="form-label">File</span>
+                  <div class="form-control">
+                    <input type="text" class="input mono ml-file-input" v-model="activeRule.file_path"
+                           placeholder="No file selected" readonly :title="activeRule.file_path" />
+                    <button class="btn sm" @click="browseFile"><FolderOpen :size="13" :stroke-width="2" />Choose…</button>
+                  </div>
+                </div>
+              </div>
+              <p class="form-hint">
+                Any file on disk works (.json, .png, .jpg, .html, …). The Content-Type is detected from
+                the file extension unless you set one under Response Headers.
+              </p>
+              <code v-if="activeRule.file_path" class="code-block ml-file-path">{{ activeRule.file_path }}</code>
+            </div>
+          </template>
+
+          <!-- Query parameters -->
+          <div v-if="activeTab === 'Params'" class="ml-kv-wrap">
+            <p class="form-hint ml-kv-hint">Query parameters, kept in sync with the URL pattern.</p>
+            <div class="ml-kv">
+              <div class="ml-kv-head"><span>Key</span><span>Value</span><span></span></div>
+              <div class="ml-kv-row" v-for="(param, index) in queryParams" :key="index">
+                <input type="text" v-model="param.key" placeholder="e.g. page" class="ml-kv-input"
+                       @input="syncParamsToPattern(); checkParamRow(index)" />
+                <input type="text" v-model="param.value" placeholder="e.g. 1" class="ml-kv-input"
+                       @input="syncParamsToPattern()" />
+                <button class="ml-kv-del" @click="removeParamRow(index)" title="Remove"><X :size="12" :stroke-width="2.25" /></button>
+              </div>
+            </div>
           </div>
+
+          <!-- Response headers -->
+          <div v-if="activeTab === 'Res Headers'" class="ml-kv-wrap">
+            <p class="form-hint ml-kv-hint">Sent back with the mocked response.</p>
+            <div class="ml-kv">
+              <div class="ml-kv-head"><span>Header</span><span>Value</span><span></span></div>
+              <div class="ml-kv-row" v-for="(header, index) in responseHeaders" :key="index">
+                <input type="text" v-model="header.key" placeholder="e.g. Content-Type" class="ml-kv-input"
+                       @input="syncHeadersToRule(); checkHeaderRow(index)" />
+                <input type="text" v-model="header.value" placeholder="e.g. application/json" class="ml-kv-input"
+                       @input="syncHeadersToRule()" />
+                <button class="ml-kv-del" @click="removeHeaderRow(index)" title="Remove"><X :size="12" :stroke-width="2.25" /></button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Request headers -->
+          <div v-if="activeTab === 'Req Headers'" class="ml-kv-wrap">
+            <p class="form-hint ml-kv-hint">Override headers on the intercepted request.</p>
+            <div class="ml-kv">
+              <div class="ml-kv-head"><span>Header</span><span>Value</span><span></span></div>
+              <div class="ml-kv-row" v-for="(header, index) in reqHeadersMod" :key="index">
+                <input type="text" v-model="header.key" placeholder="e.g. os" class="ml-kv-input"
+                       @input="syncReqHeadersToRule(); checkReqHeaderRow(index)" />
+                <input type="text" v-model="header.value" placeholder="e.g. android" class="ml-kv-input"
+                       @input="syncReqHeadersToRule()" />
+                <button class="ml-kv-del" @click="removeReqHeaderRow(index)" title="Remove"><X :size="12" :stroke-width="2.25" /></button>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <div v-else class="dlg-empty">
+          <FileSymlink :size="30" :stroke-width="1.5" />
+          <span class="dlg-empty-title">No Rule Selected</span>
+          <span class="dlg-empty-sub">Select a rule on the left, or add one to serve a local response.</span>
         </div>
+      </section>
+    </div>
+
+    <template #footer>
+      <!--
+        An agent's rule is already live, so there's nothing to save — the
+        footer offers the two things that are actually useful instead.
+      -->
+      <template v-if="isAgentRule">
+        <span class="dlg-footer-note">Live — installed by {{ agentLabel }}</span>
+        <span class="spacer" />
+        <button v-if="selectedAgentMock.overridden?.length" class="btn"
+                title="Discard your edits and use the agent's version again"
+                @click="clearAgentRuleOverride(selectedAgentMock.key, 'local')">
+          <Undo2 :size="13" :stroke-width="2" />Revert to Agent's Version
+        </button>
+        <button class="btn" @click="copyAgentRuleToMine"><Copy :size="13" :stroke-width="2" />Copy to My Rules</button>
+        <button class="btn btn-primary" @click="showMapModal = false">Done</button>
+      </template>
+      <template v-else>
+        <span class="dlg-footer-note">{{ mapLocalRules.filter(r => r.active).length }} of {{ mapLocalRules.length }} rules active</span>
+        <span class="spacer" />
+        <button class="btn btn-primary" @click="saveAndApplyRules">Save & Apply</button>
+      </template>
+    </template>
+  </DialogShell>
+
+  <!-- Status suggestions, outside the sheet so nothing clips them. -->
+  <Teleport to="body">
+    <div v-if="showMapModal && activeRule && statusDropdownOpen && statusSuggestions.length"
+         class="glass-menu glass-strong ml-status-menu" :style="statusMenuStyle">
+      <div
+        v-for="(s, i) in statusSuggestions"
+        :key="s.code"
+        class="gm-item ml-status-option"
+        :class="{ highlighted: i === statusHighlightIndex }"
+        @mousedown.prevent="selectStatus(s.code)"
+      >
+        <span class="ml-status-code" :class="getStatusClass(s.code)">{{ s.code }}</span>
+        <span class="ml-status-desc">{{ s.label }}</span>
       </div>
     </div>
   </Teleport>
 </template>
 
 <style scoped>
-.modal-overlay {
-  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
-  background: var(--overlay); z-index: 99999;
-  display: flex; justify-content: center; align-items: center;
-}
+.ml-enable { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-secondary); margin-right: 6px; }
+.grow { flex: 1; }
 
-.pm-split-modal {
-  background: var(--bg-main); border-radius: 10px; border: 1px solid var(--border);
-  width: 1000px; height: 650px; min-width: 600px; min-height: 420px;
-  max-width: calc(100vw - 20px); max-height: calc(100vh - 40px);
-  display: flex; flex-direction: row; box-shadow: var(--shadow-lg);
-  overflow: hidden; position: relative;
+/* ---- list ------------------------------------------------------------- */
+.ml-list { position: relative; min-width: 200px; }
+.ml-list-resizer {
+  position: absolute; top: 12px; bottom: 12px; right: -7px; width: 8px; z-index: 5;
+  cursor: col-resize; border-radius: 4px; transition: background 0.15s;
 }
+.ml-list-resizer:hover { background: var(--accent-muted); }
 
-.resize-edge { position: absolute; z-index: 10; }
-.resize-n, .resize-s { left: 8px; right: 8px; height: 6px; cursor: ns-resize; }
-.resize-e, .resize-w { top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
-.resize-n  { top: 0; }
-.resize-s  { bottom: 0; }
-.resize-e  { right: 0; }
-.resize-w  { left: 0; }
-.resize-ne, .resize-nw, .resize-se, .resize-sw { width: 12px; height: 12px; }
-.resize-ne { top: 0; right: 0; cursor: nesw-resize; }
-.resize-nw { top: 0; left: 0; cursor: nwse-resize; }
-.resize-se { bottom: 0; right: 0; cursor: nwse-resize; }
-.resize-sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.ml-search { padding: 0 8px 8px; }
+.ml-search .search-field { background: var(--bg-input); box-shadow: inset 0 0 0 0.5px var(--border); }
+.ml-search-clear {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 14px; height: 14px; padding: 0; border: none; border-radius: 50%;
+  background: var(--fg-muted); color: var(--bg-input); cursor: default; flex-shrink: 0;
+}
+.ml-search-clear:hover { background: var(--fg-secondary); }
 
-.pm-sidebar {
-  width: 280px; background: var(--bg-sidebar); border-right: 1px solid var(--border);
-  display: flex; flex-direction: column; flex-shrink: 0; position: relative;
-}
-.pm-sidebar-resizer {
-  position: absolute; top: 0; bottom: 0; right: -3px; width: 6px;
-  cursor: col-resize; z-index: 11; transition: background 0.15s;
-}
-.pm-sidebar-resizer:hover { background: var(--accent-muted); }
+.ml-list-empty { padding: 24px 12px; }
 
-.pm-search { position: relative; padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); }
-.pm-search-input {
-  width: 100%; box-sizing: border-box; background: var(--bg-deepest);
-  border: 1px solid var(--border); color: var(--fg-secondary);
-  padding: 5px 24px 5px 8px; border-radius: 5px; font-size: 12px; outline: none;
+.ml-row { min-height: 40px; }
+.ml-row-sub {
+  display: flex; align-items: center; gap: 5px; min-width: 0;
+  font-size: 11px; color: var(--fg-muted); white-space: nowrap; overflow: hidden;
 }
-.pm-search-input:focus { border-color: var(--accent); }
-.pm-search-clear {
-  position: absolute; right: 16px; top: 50%; transform: translateY(-50%);
-  background: none; border: none; color: var(--fg-muted); cursor: pointer;
-  font-size: 14px; line-height: 1; padding: 0 2px;
-}
-.pm-search-clear:hover { color: var(--fg-secondary); }
+.ml-row-pattern { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); }
 
-.pm-sidebar-header {
-  padding: 12px 16px; border-bottom: 1px solid var(--border);
-  display: flex; justify-content: space-between; align-items: center;
-  background: var(--bg-sidebar);
+.ml-method {
+  flex-shrink: 0; font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.02em;
+  padding: 0 4px; border-radius: 4px; line-height: 15px;
+  color: var(--fg-muted); background: var(--glass-pressed);
 }
+.ml-status { flex-shrink: 0; font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; }
+.ml-tag {
+  flex-shrink: 0; font-size: 9.5px; font-weight: 600; line-height: 14px;
+  padding: 0 5px; border-radius: 4px;
+  background: var(--warning-muted); color: var(--warning);
+}
+.ml-tag--owned { background: var(--accent-muted); color: var(--accent); }
 
-.pm-add-btn {
-  background: var(--accent-muted); color: var(--accent);
-  border: 1px solid var(--accent-border); padding: 4px 10px;
-  border-radius: 5px; font-size: 11px; font-weight: 600;
-  cursor: pointer; transition: all 0.15s;
-}
-.pm-add-btn:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+/* Method colours from the theme; used by the badge and the select text. */
+.m-get    { color: var(--method-get); }
+.m-post   { color: var(--method-post); }
+.m-put    { color: var(--method-put); }
+.m-patch  { color: var(--method-patch); }
+.m-delete { color: var(--method-delete); }
+.m-head, .m-options { color: var(--method-other); }
+.ml-method.m-get    { background: color-mix(in srgb, var(--method-get) 14%, transparent); }
+.ml-method.m-post   { background: color-mix(in srgb, var(--method-post) 14%, transparent); }
+.ml-method.m-put    { background: color-mix(in srgb, var(--method-put) 14%, transparent); }
+.ml-method.m-patch  { background: color-mix(in srgb, var(--method-patch) 14%, transparent); }
+.ml-method.m-delete { background: color-mix(in srgb, var(--method-delete) 14%, transparent); }
+.ml-method.m-head, .ml-method.m-options { background: color-mix(in srgb, var(--method-other) 14%, transparent); }
 
-.pm-rule-list { flex: 1; overflow-y: auto; }
-.pm-rule-item {
-  height: 44px; padding: 0 14px; border-bottom: 1px solid var(--border-subtle);
-  display: flex; align-items: center; gap: 10px;
-  cursor: pointer; transition: background 0.15s; box-sizing: border-box;
-}
-.pm-rule-item:hover { background: var(--bg-active); }
-.pm-rule-item.active { background: var(--accent-muted); border-left: 3px solid var(--accent); padding-left: 11px; }
-
-/* Agent-owned rules: same row metrics as the user's so the list still scans as
-   one column, but tinted and non-interactive so ownership is never ambiguous. */
-.pm-agent-header {
-  display: flex; align-items: center; gap: 6px;
-  padding: 6px 14px; background: var(--warning-muted);
-  border-bottom: 1px solid var(--border-subtle);
-}
-.pm-agent-tag {
-  font-size: 8px; font-weight: 700; letter-spacing: 0.4px;
-  padding: 1px 4px; border-radius: 3px;
-  background: var(--warning); color: #1a1b1c; flex-shrink: 0;
-}
-.pm-agent-owner {
-  flex: 1; min-width: 0; font-size: 10px; color: var(--fg-secondary);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.pm-agent-stop {
-  font-size: 10px; font-family: inherit; padding: 1px 7px; border-radius: 4px;
-  background: var(--warning); color: #1a1b1c; font-weight: 600;
-  border: none; cursor: pointer; flex-shrink: 0;
-}
-.pm-agent-stop:hover { filter: brightness(1.1); }
-.pm-agent-stop:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-
-.pm-rule-item--agent { background: var(--warning-muted); }
-.pm-rule-item--agent:hover { filter: brightness(1.08); }
-.pm-rule-item--agent.active { border-left: 3px solid var(--warning); padding-left: 11px; background: var(--warning-muted); filter: brightness(1.12); }
-
-.pm-agent-ghost {
-  font-size: 10px; font-family: inherit; padding: 1px 7px; border-radius: 4px;
-  background: transparent; border: 1px solid var(--warning); color: var(--fg-secondary);
-  cursor: pointer; flex-shrink: 0;
-}
-.pm-agent-ghost:hover { background: var(--bg-hover); color: var(--fg-primary); }
-
-/* "This field is yours now, not the agent's." Used as a badge next to a label
-   and as a bare dot on tab titles, where there's no room for a word. */
-.pm-owned {
-  font-size: 8px; font-weight: 700; letter-spacing: 0.3px; text-transform: uppercase;
-  padding: 1px 4px; border-radius: 3px; margin-left: 4px;
-  background: var(--accent); color: #fff; flex-shrink: 0;
-}
-.pm-owned-dot {
-  display: inline-block; width: 5px; height: 5px; border-radius: 50%;
-  background: var(--accent); margin-left: 5px; vertical-align: middle;
-}
-.pm-owned-input { box-shadow: inset 2px 0 0 var(--accent); }
-
-/* Ownership banner above the shared editor. */
-.pm-agent-notice {
-  font-size: 11px; line-height: 1.6; color: var(--fg-secondary);
-  background: var(--warning-muted); border-bottom: 1px solid var(--warning);
-  padding: 8px 20px; flex-shrink: 0;
-}
-
-/* Sits where the user's rows put their delete button, so both kinds of row
-   keep the same three-column rhythm. */
-.pm-agent-dot {
-  width: 7px; height: 7px; border-radius: 50%;
-  background: var(--warning); flex-shrink: 0; margin: 0 7px;
-}
-.pm-agent-status { color: var(--warning); font-weight: 600; margin-left: 4px; }
-.pm-extra {
-  font-size: 8px; font-weight: 700; letter-spacing: 0.3px; text-transform: uppercase;
-  padding: 1px 4px; border-radius: 3px; margin-left: 4px;
-  border: 1px solid var(--warning); color: var(--fg-secondary); flex-shrink: 0;
-}
-.pm-extras-notice {
-  font-size: 11px; line-height: 1.6; color: var(--fg-secondary);
-  background: var(--bg-card); border-bottom: 1px solid var(--border);
-  padding: 6px 20px; flex-shrink: 0;
-}
-.pm-agent-divider { height: 1px; background: var(--border); margin: 0; }
-
-.pm-agent-link { color: var(--accent); cursor: pointer; text-decoration: underline; }
-.pm-agent-link:hover { filter: brightness(1.15); }
-
-.empty-state {
-  padding: 40px 20px; text-align: center;
-  color: var(--fg-placeholder); font-size: 12px; line-height: 1.6;
-}
-
-.pm-main-empty {
-  flex: 1; display: flex; justify-content: center; align-items: center;
-  color: var(--fg-muted); font-style: italic; font-size: 12px;
-}
-
-.pm-rule-text-stack { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-.pm-rule-pattern { font-family: 'Consolas', monospace; font-size: 11px; color: var(--fg-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
-.pm-rule-subtext { font-size: 9px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
-
-.pm-checkbox-container { display: flex; align-items: center; justify-content: center; position: relative; width: 16px; height: 16px; flex-shrink: 0; cursor: pointer; }
-.pm-checkbox-container input { position: absolute; opacity: 0; }
-.pm-checkmark { position: absolute; top: 0; left: 0; height: 16px; width: 16px; background-color: var(--bg-deepest); border: 1px solid var(--fg-muted); border-radius: 4px; transition: border-color 0.2s, background-color 0.2s; box-sizing: border-box; }
-.pm-checkbox-container:hover input ~ .pm-checkmark { border-color: var(--accent); }
-.pm-checkbox-container input:checked ~ .pm-checkmark { background-color: var(--accent); border-color: var(--accent); }
-.pm-checkmark:after { content: ""; position: absolute; display: none; left: 50%; top: 45%; width: 4px; height: 9px; border: solid white; border-width: 0 2px 2px 0; transform: translate(-50%, -50%) rotate(45deg); }
-.pm-checkbox-container input:checked ~ .pm-checkmark:after { display: block; }
-
-.pm-rule-del { background: transparent; border: 1px solid transparent; color: var(--fg-muted); cursor: pointer; padding: 4px; border-radius: 5px; display: flex; align-items: center; justify-content: center; transition: all 0.15s; flex-shrink: 0; }
-.pm-rule-del:hover { background: var(--error-muted) !important; border-color: rgba(239,68,68,.3) !important; color: var(--error) !important; }
-
-.pm-sidebar-footer { padding: 14px 16px; background: var(--bg-modal); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
-.toggle { display: flex; align-items: center; justify-content: space-between; cursor: pointer; color: var(--fg-muted); font-weight: 600; font-size: 12px; }
-.toggle.active { color: var(--accent); }
-.switch { width: 32px; height: 18px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 14px; position: relative; transition: all 0.3s; box-sizing: border-box; }
-.switch::after { content: ''; position: absolute; top: 1px; left: 1px; width: 14px; height: 14px; background: var(--fg-muted); border-radius: 50%; transition: transform 0.3s, background 0.3s; }
-.toggle.active .switch { background: var(--accent-muted); border-color: var(--accent); }
-.toggle.active .switch::after { transform: translateX(14px); background: var(--accent); }
-.pm-divider-horizontal { width: 100%; height: 1px; background: var(--border); }
-.ghost-btn { display: flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px; background: transparent; border: 1px solid var(--border); color: var(--fg-muted); border-radius: 5px; cursor: pointer; font-size: 11px; font-weight: 500; transition: all 0.15s; }
-.ghost-btn:hover { background: var(--surface-hover-strong); color: var(--fg-primary); border-color: var(--fg-muted); }
-
-.pm-main-area { flex: 1; display: flex; flex-direction: column; background: var(--bg-main); min-width: 0; }
-.pm-header { display: flex; justify-content: space-between; align-items: center; padding: 0 16px; height: 44px; background: var(--bg-sidebar); border-bottom: 1px solid var(--border); flex-shrink: 0; }
-.pm-title { font-size: 13px; font-weight: 600; color: var(--fg-primary); display: flex; align-items: center; gap: 6px; }
-.pm-close-btn { background: none; border: none; cursor: pointer; color: var(--fg-muted); padding: 4px; border-radius: 4px; display: flex; align-items: center; justify-content: center; transition: background 0.12s, color 0.12s; }
-.pm-close-btn:hover { background: var(--surface-hover-strong); color: var(--fg-primary); }
-
-.pm-name-row { display: flex; align-items: flex-end; gap: 16px; padding: 16px 20px 0 20px; }
-.pm-label-container { display: flex; flex-direction: column; gap: 6px; }
-.pm-routing-label { font-size: 11px; font-weight: 600; color: var(--fg-muted); text-transform: uppercase; letter-spacing: 0.5px; }
-/* One fixed height for every control in the name row (text, number, group
-   picker), so they line up whatever the browser's default for each type. */
-.pm-routing-input { height: 38px; box-sizing: border-box; background: var(--bg-deepest); border: 1px solid var(--border); color: var(--fg-primary); padding: 0 12px; border-radius: 6px; font-size: 13px; outline: none; transition: border-color 0.2s; }
-.pm-routing-input:focus { border-color: var(--accent); }
-.pm-delay-input { width: 110px; }
-
-.pm-omnibar-container { padding: 12px 20px; }
-.pm-omnibar { display: flex; align-items: center; background: var(--bg-deepest); border: 1px solid var(--border); border-radius: 6px; }
-.pm-url-input { flex: 1; background: transparent; border: none; color: var(--fg-secondary); padding: 10px 12px; font-size: 13px; outline: none; font-family: 'Consolas', monospace; }
-.pm-divider { width: 1px; height: 24px; background: var(--border); }
-.pm-method-wrapper { position: relative; }
-.pm-method-display {
-  padding: 10px 14px; font-weight: 700; font-size: 11px; cursor: pointer;
-  color: var(--fg-muted); min-width: 78px; display: flex; align-items: center; gap: 4px;
-  user-select: none;
-}
-.pm-method-display.get    { color: #4ade80; }
-.pm-method-display.post   { color: #60a5fa; }
-.pm-method-display.put    { color: #f59e0b; }
-.pm-method-display.patch  { color: #a78bfa; }
-.pm-method-display.delete { color: #f87171; }
-.pm-dropdown-overlay {
-  position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 99; cursor: default;
-}
-.pm-method-dropdown {
-  position: absolute; top: 100%; left: 0; margin-top: 4px;
-  background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px;
-  box-shadow: var(--shadow-lg); z-index: 100; min-width: 120px; padding: 4px 0;
-}
-.pm-method-option {
-  padding: 8px 16px; font-size: 12px; font-weight: 700; cursor: pointer; transition: background 0.1s;
-  color: var(--fg-muted);
-}
-.pm-method-option:hover { background: var(--surface-hover-strong); }
-.pm-method-option.get    { color: #4ade80; }
-.pm-method-option.post   { color: #60a5fa; }
-.pm-method-option.put    { color: #f59e0b; }
-.pm-method-option.patch  { color: #a78bfa; }
-.pm-method-option.delete { color: #f87171; }
-.pm-method-badge {
-  display: inline-block; font-size: 9px; font-weight: 700; font-family: 'Consolas', monospace;
-  padding: 1px 5px; border-radius: 3px; background: rgba(255,255,255,0.06);
-  color: var(--fg-muted); letter-spacing: 0.03em; margin-right: 5px;
-}
-.pm-method-badge.method-get    { color: #4ade80; background: rgba(74,222,128,0.1); }
-.pm-method-badge.method-post   { color: #60a5fa; background: rgba(96,165,250,0.1); }
-.pm-method-badge.method-put    { color: #f59e0b; background: rgba(245,158,11,0.1); }
-.pm-method-badge.method-patch  { color: #a78bfa; background: rgba(167,139,250,0.1); }
-.pm-method-badge.method-delete { color: #f87171; background: rgba(248,113,113,0.1); }
-.pm-status-wrapper { display: flex; align-items: center; padding: 0 12px; gap: 8px; }
-.pm-status-input { background: var(--bg-deepest); border: 1px solid var(--border); color: var(--fg-secondary); padding: 4px 8px; border-radius: 4px; font-size: 13px; font-weight: bold; width: 60px; text-align: center; }
-.pm-status-dropdown { position: absolute; top: calc(100% + 4px); right: 0; background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,0.3); z-index: 9999; min-width: 200px; max-height: 220px; overflow-y: auto; }
-.pm-status-option { display: flex; align-items: center; gap: 10px; padding: 6px 12px; cursor: pointer; font-size: 12px; }
-.pm-status-option:hover, .pm-status-option.highlighted { background: var(--surface-hover-strong); }
-.pm-status-code { font-weight: 700; font-family: 'Consolas', monospace; min-width: 32px; }
-.pm-status-desc { color: var(--fg-muted); }
-.status-1xx { color: var(--accent); }
+.status-1xx { color: var(--fg-muted); }
 .status-2xx { color: var(--success); }
-.status-3xx { color: var(--warning); }
-.status-4xx { color: var(--color-orange); }
+.status-3xx { color: var(--accent); }
+.status-4xx { color: var(--warning); }
 .status-5xx { color: var(--error); }
 
-.pm-tabs { display: flex; gap: 24px; padding: 0 24px; border-bottom: 1px solid var(--border); }
-.pm-tab { color: var(--fg-muted); font-size: 13px; padding: 10px 0; cursor: pointer; border-bottom: 2px solid transparent; }
-.pm-tab.active { color: var(--fg-secondary); border-bottom-color: var(--accent); }
+/* On the selected (accent) row everything reads white. */
+.dlg-row.active .ml-row-sub, .dlg-row.active .ml-status { color: rgba(255, 255, 255, 0.85); }
+.dlg-row.active .ml-method, .dlg-row.active .ml-tag { color: #fff; background: rgba(255, 255, 255, 0.2); }
 
-.pm-editor-area { flex: 1; display: flex; flex-direction: column; background: var(--bg-deepest); overflow: hidden; }
-.pm-editor-wrapper { display: flex; flex-direction: column; height: 100%; }
-.pm-helper-text { font-size: 11px; color: var(--fg-muted); padding: 8px 24px; background: var(--bg-card); }
-.pm-codemirror { flex: 1; overflow: hidden; font-size: 13px; }
-.pm-codemirror :deep(.cm-editor) { height: 100% !important; }
-
-.pm-footer { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 16px; background: var(--bg-sidebar); border-top: 1px solid var(--border); flex-shrink: 0; }
-.pm-btn-cancel { background: transparent; border: 1px solid var(--border); color: var(--fg-secondary); padding: 6px 20px; border-radius: 6px; font-weight: 500; font-size: 12px; cursor: pointer; transition: all 0.15s; }
-.pm-btn-cancel:hover { background: var(--surface-hover-strong); color: var(--fg-primary); border-color: var(--fg-muted); }
-.pm-btn-execute { background: var(--accent); border: none; color: #fff; padding: 6px 24px; border-radius: 6px; cursor: pointer; font-weight: 500; font-size: 12px; transition: background 0.15s; }
-.pm-btn-execute:hover { background: var(--accent-hover); }
-
-.pm-params-container { padding: 16px 20px; overflow-y: auto; flex: 1; }
-
-.pm-kv-table {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--bg-deepest);
+/* Agent-owned mocks: tinted block with the agent's name and controls. */
+.ml-agent {
+  margin-bottom: 6px; padding: 4px 4px 4px;
+  border-radius: 11px; background: var(--warning-muted);
 }
-
-.pm-kv-head {
-  display: grid;
-  grid-template-columns: 1fr 1fr 32px;
-  background: var(--bg-sidebar);
-  border-bottom: 1px solid var(--border);
+.ml-agent-head { display: flex; align-items: center; gap: 6px; padding: 4px 6px 2px; }
+.ml-mcp { height: 16px; padding: 0 5px; font-size: 9.5px; letter-spacing: 0.03em; }
+.ml-agent-owner {
+  flex: 1; min-width: 0; font-size: 12px; font-weight: 600; color: var(--fg-primary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.pm-kv-head-cell {
-  padding: 6px 12px;
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--fg-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-.pm-kv-head-cell + .pm-kv-head-cell { border-left: 1px solid var(--border); }
+.ml-agent-actions { display: flex; align-items: center; gap: 2px; padding: 2px 2px 4px; }
+.ml-agent-actions .btn { padding: 0 8px; }
+.ml-stop { background: var(--warning); color: #fff; box-shadow: none; }
+.ml-stop:hover { background: var(--warning); filter: brightness(1.08); }
+.ml-row--agent:not(.active):hover { background: color-mix(in srgb, var(--warning) 14%, transparent); }
+/* Sits where the user's rows show their delete button. */
+.ml-agent-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warning); flex-shrink: 0; margin: 0 6px; }
+.dlg-row.active .ml-agent-dot { background: #fff; }
 
-.pm-kv-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr 32px;
+/* ---- editor ------------------------------------------------------------ */
+.ml-detail { gap: 8px; }
+.ml-notice { flex-shrink: 0; padding: 6px 10px; border-radius: 10px; font-size: 11.5px; line-height: 1.4; }
+
+.ml-owned-input { box-shadow: inset 3px 0 0 var(--accent); }
+.ml-owned-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); margin-left: 5px; }
+
+.ml-fields {
+  flex-shrink: 0; display: flex; flex-direction: column; gap: 6px;
+  padding: 6px; border-radius: 10px; background: var(--glass-hover);
+}
+.ml-fields-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ml-name { flex: 1 1 140px; min-width: 0; }
+.ml-group { flex: 0 1 150px; min-width: 90px; display: flex; }
+.ml-pattern { flex: 1; min-width: 0; }
+
+.ml-method-select { width: 96px; flex-shrink: 0; font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
+.ml-method-select option { color: var(--fg-primary); }
+.ml-method-select.m-any { color: var(--fg-secondary); }
+
+.ml-status-field { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
+.ml-status-input { width: 52px; flex-shrink: 0; text-align: center; font-weight: 700; }
+.ml-status-text { max-width: 110px; font-size: 12px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ml-delay { position: relative; flex-shrink: 0; }
+.ml-delay-input { width: 108px; padding-right: 58px; }
+.ml-unit { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); font-size: 11.5px; color: var(--fg-muted); pointer-events: none; }
+
+.ml-tabbar { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.ml-source .seg-item { padding: 0 10px; }
+
+.ml-editor { display: flex; flex-direction: column; min-height: 160px; }
+.ml-codemirror { flex: 1; min-height: 0; overflow: hidden; font-size: 12.5px; }
+.ml-codemirror :deep(.cm-editor) { height: 100% !important; background: transparent; }
+.ml-codemirror :deep(.cm-gutters) { background: transparent; }
+
+.ml-file { margin-top: 0; }
+.ml-file-input { cursor: default; text-overflow: ellipsis; }
+.ml-file-path { margin-top: 10px; }
+
+/* Key / value grids */
+.ml-kv-wrap { display: flex; flex-direction: column; min-height: 0; }
+.ml-kv-hint { margin: 0 4px 8px; }
+.ml-kv { border-radius: 12px; background: var(--glass-hover); overflow: hidden; }
+.ml-kv-head, .ml-kv-row { display: grid; grid-template-columns: 1fr 1fr 32px; }
+.ml-kv-head {
+  font-size: 11px; font-weight: 600; color: var(--fg-muted);
   border-bottom: 1px solid var(--border-subtle);
-  align-items: stretch;
-  transition: background 0.1s;
 }
-.pm-kv-row:last-child { border-bottom: none; }
-.pm-kv-row:hover { background: var(--bg-active); }
+.ml-kv-head > span { padding: 7px 12px 6px; }
+.ml-kv-head > span + span:not(:last-child) { border-left: 1px solid var(--border-subtle); }
+.ml-kv-row + .ml-kv-row { border-top: 1px solid var(--border-subtle); }
+.ml-kv-input {
+  min-width: 0; height: 32px; padding: 0 12px; box-sizing: border-box;
+  border: none; background: transparent; outline: none;
+  color: var(--fg-primary); font-family: var(--font-mono); font-size: 12px;
+}
+.ml-kv-input + .ml-kv-input { border-left: 1px solid var(--border-subtle); }
+.ml-kv-input::placeholder { color: var(--fg-placeholder); }
+.ml-kv-input:focus { background: var(--accent-muted); }
+.ml-kv-del {
+  display: flex; align-items: center; justify-content: center;
+  padding: 0; border: none; background: transparent; color: var(--fg-muted);
+  cursor: default; opacity: 0; transition: opacity 0.12s, color 0.12s;
+}
+.ml-kv-row:hover .ml-kv-del, .ml-kv-del:focus-visible { opacity: 1; }
+.ml-kv-del:hover { color: var(--error); }
 
-.pm-kv-input {
-  background: transparent;
-  border: none;
-  border-right: 1px solid var(--border-subtle);
-  color: var(--fg-secondary);
-  padding: 8px 12px;
-  font-size: 12px;
-  font-family: 'Consolas', monospace;
-  outline: none;
-  width: 100%;
-  box-sizing: border-box;
-  transition: background 0.1s, color 0.1s;
-}
-.pm-kv-input::placeholder { color: var(--fg-placeholder); }
-.pm-kv-input:focus {
-  background: var(--accent-muted);
-  color: var(--fg-primary);
-}
-.pm-kv-input-last { border-right: none; }
-
-.pm-kv-del {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: none;
-  color: var(--fg-placeholder);
-  cursor: pointer;
-  transition: color 0.15s;
-  padding: 0;
-  width: 32px;
-}
-.pm-kv-del:hover { color: var(--error); }
-
-.pm-req-headers-label { border-top: 1px solid var(--border); margin-top: 0; flex-shrink: 0; }
-
-.pm-body-source-bar {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 6px 24px; background: var(--bg-card); border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-.pm-source-toggle { display: flex; background: var(--bg-deepest); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-.pm-source-btn { background: transparent; border: none; color: var(--fg-muted); padding: 4px 14px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
-.pm-source-btn.active { background: var(--accent); color: #fff; }
-
-.pm-file-picker { display: flex; flex-direction: column; gap: 12px; padding: 20px 24px; }
-.pm-file-row { display: flex; gap: 8px; align-items: center; }
-.pm-file-input {
-  flex: 1; background: var(--bg-deepest); border: 1px solid var(--border);
-  color: var(--fg-secondary); padding: 8px 12px; border-radius: 6px;
-  font-size: 12px; font-family: 'Consolas', monospace; outline: none;
-  cursor: default;
-}
-.pm-browse-btn {
-  background: var(--accent-muted); color: var(--accent); border: 1px solid var(--accent-border);
-  padding: 8px 16px; border-radius: 6px; font-size: 12px; font-weight: 600;
-  cursor: pointer; white-space: nowrap; transition: all 0.15s; flex-shrink: 0;
-}
-.pm-browse-btn:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
-.pm-file-hint { font-size: 11px; color: var(--fg-muted); line-height: 1.5; margin: 0; }
-.pm-file-path-display {
-  font-size: 11px; color: var(--fg-secondary); font-family: 'Consolas', monospace;
-  word-break: break-all; background: var(--bg-card); border: 1px solid var(--border);
-  border-radius: 4px; padding: 8px 12px; margin: 0;
-}
+/* Status suggestions (teleported; above the dialog overlay). */
+.ml-status-menu { z-index: 100001; min-width: 220px; max-height: 240px; overflow-y: auto; }
+.ml-status-option { gap: 10px; }
+.ml-status-option.highlighted { background: var(--accent); color: #fff; }
+.ml-status-option:hover .ml-status-code, .ml-status-option.highlighted .ml-status-code,
+.ml-status-option.highlighted .ml-status-desc { color: #fff; }
+.ml-status-code { font-family: var(--font-mono); font-weight: 700; min-width: 30px; }
+.ml-status-desc { color: var(--fg-muted); }
+.ml-status-option:hover .ml-status-desc { color: rgba(255, 255, 255, 0.85); }
 </style>

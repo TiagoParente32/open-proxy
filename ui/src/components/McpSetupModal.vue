@@ -1,5 +1,7 @@
 <script setup>
 import { ref, computed } from 'vue'
+import { Bot, Copy, Check, X, TriangleAlert } from '@lucide/vue'
+import DialogShell from './DialogShell.vue'
 import { showMcpSetupModal, agentConnected, agentClients, mcpCommand, platform } from '../store.js'
 
 // Which editor's config to show. Claude Code first: it's a one-liner, so it's
@@ -87,202 +89,209 @@ const TOOLS = [
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="showMcpSetupModal" class="modal-overlay" @mousedown.self="showMcpSetupModal = false">
-      <div class="mcp-modal">
+  <DialogShell :open="showMcpSetupModal" @close="showMcpSetupModal = false"
+               title="Connect an AI Agent" subtitle="Give Claude Code, Cursor and friends access to captured traffic over MCP"
+               :icon="Bot" width="680px" height="680px">
 
-        <div class="mcp-header">
-          <strong class="mcp-title">Connect an AI agent (MCP)</strong>
-          <button class="mcp-close" @click="showMcpSetupModal = false" aria-label="Close">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-            </svg>
-          </button>
-        </div>
-
-        <div class="mcp-body">
-
-          <!-- Live state first: the most common question when following these
-               steps is "did it actually work", and the answer is right here. -->
-          <div class="mcp-status" :class="agentConnected ? 'mcp-status--on' : 'mcp-status--off'">
-            <span class="mcp-dot" aria-hidden="true"></span>
-            <span v-if="agentConnected">
-              <strong>{{ clientLabel }}</strong> is connected right now.
-            </span>
-            <span v-else>
-              No agent connected yet. This panel updates the moment one attaches.
-            </span>
-          </div>
-
-          <p class="mcp-intro">
-            An agent can already <code>curl</code> an endpoint it controls. What it can't do is see
-            what a <strong>mobile or native app</strong> actually sent. The MCP server bridges that:
-            it gives the agent read access to captured traffic, plus the ability to mock an endpoint
-            and watch how the client reacts.
-          </p>
-
-          <!-- Step 1 -->
-          <div class="mcp-step">
-            <div class="mcp-step-head"><span class="mcp-num">1</span> Nothing to install</div>
-            <p class="mcp-note">
-              The MCP server is part of OpenProxy. Each time the app starts it refreshes a small
-              launcher that runs the installed build, so the path below keeps working after
-              updates and if you move the app:
-            </p>
-            <div class="mcp-code">
-              <pre>{{ BIN }}</pre>
-              <button class="mcp-copy" @click="copy(BIN, 'path')">
-                {{ copyLabel('path') }}
-              </button>
-            </div>
-            <p v-if="!haveRealPath" class="mcp-note mcp-note--sub">
-              Waiting for the backend to report the launcher's location — the path above is where it
-              normally lives. If it never appears, the app couldn't write to that folder; check the
-              backend log for a line starting with <code>[MCP]</code>.
-            </p>
-          </div>
-
-          <!-- Step 2 -->
-          <div class="mcp-step">
-            <div class="mcp-step-head"><span class="mcp-num">2</span> Register it with your agent</div>
-
-            <div class="mcp-tabs">
-              <button v-for="c in CLIENTS" :key="c.id"
-                      class="mcp-tab" :class="{ active: client === c.id }"
-                      @click="client = c.id">{{ c.label }}</button>
-            </div>
-
-            <div class="mcp-code">
-              <pre>{{ snippets[client] }}</pre>
-              <button class="mcp-copy" @click="copy(snippets[client], 'cfg')">
-                {{ copyLabel('cfg') }}
-              </button>
-            </div>
-
-            <p class="mcp-note mcp-note--sub">{{ CONFIG_HINT[client] }}</p>
-
-            <div class="mcp-warn">
-              <strong>Register once, keep updating.</strong> The launcher path never changes, and the
-              server it starts is always the one inside the currently installed OpenProxy. If an
-              agent's MCP process was running while OpenProxy updated, restart that agent so it picks
-              up the new build; the tools tell you when the two are out of step.
-            </div>
-          </div>
-
-          <!-- Step 3 -->
-          <div class="mcp-step">
-            <div class="mcp-step-head"><span class="mcp-num">3</span> Check it</div>
-            <p class="mcp-note">
-              Keep OpenProxy running — the agent reaches it over a local WebSocket, and the tools
-              fail while the app is closed. Then ask your agent to call
-              <code>get_proxy_status</code>, or run:
-            </p>
-            <div class="mcp-code">
-              <pre>claude mcp list</pre>
-              <button class="mcp-copy" @click="copy('claude mcp list', 'verify')">
-                {{ copyLabel('verify') }}
-              </button>
-            </div>
-            <p class="mcp-note mcp-note--sub">
-              &ldquo;Connected&rdquo; there only means the MCP server started. The connection to
-              OpenProxy is opened lazily on the first tool call, so
-              <code>get_proxy_status</code> is the real check. Developers running from a checkout
-              get the same launcher, pointed at the repo venv.
-            </p>
-          </div>
-
-          <!-- Reference -->
-          <div class="mcp-step">
-            <div class="mcp-step-head"><span class="mcp-num">&#9679;</span> What the agent can do</div>
-            <table class="mcp-tools">
-              <tr v-for="[name, desc] in TOOLS" :key="name">
-                <td><code>{{ name }}</code></td>
-                <td>{{ desc }}</td>
-              </tr>
-            </table>
-          </div>
-
-          <div class="mcp-step">
-            <div class="mcp-step-head"><span class="mcp-num">&#9679;</span> Worth knowing</div>
-            <ul class="mcp-list">
-              <li><strong>Agent rules never touch yours.</strong> Mocks an agent installs are kept in a
-                  separate list, matched ahead of your own, and shown tagged <span class="mcp-inline-tag">MCP</span>
-                  in the Map Local and Map Remote windows. Clearing them restores your setup exactly.</li>
-              <li><strong>Scenarios replace each other wholesale</strong>, so rules never leak from one
-                  test into the next.</li>
-              <li><strong>Mocks clear automatically if the agent disconnects</strong>, so a crash can't
-                  strand you with silently mocked traffic. Its rules are copied into your own lists,
-                  switched off, so the work isn't lost.</li>
-              <li><strong>Your edits to an agent's rule stick.</strong> Change a mock in Map Local and
-                  your values are re-applied every time the agent reinstalls that scenario. Use
-                  &ldquo;Revert&rdquo; to hand it back.</li>
-              <li><strong>Requests an agent sends itself</strong> (via <code>send_request</code> or
-                  <code>replay_request</code>) show a paper-plane icon in the traffic table, and
-                  responses it mocked show a robot icon.</li>
-              <li><strong>There's no authentication</strong> on the local WebSocket — localhost-only
-                  binding is the whole security model. Any local process could already drive it.</li>
-            </ul>
-          </div>
-
-        </div>
-
-        <div class="mcp-footer">
-          <button class="mcp-btn" @click="showMcpSetupModal = false">Done</button>
-        </div>
-
-      </div>
+    <!-- Live state first: the most common question when following these
+         steps is "did it actually work", and the answer is right here. -->
+    <div class="mcp-status" :class="{ on: agentConnected }">
+      <span class="mcp-dot" aria-hidden="true"></span>
+      <span v-if="agentConnected">
+        <strong>{{ clientLabel }}</strong> is connected right now.
+      </span>
+      <span v-else>
+        No agent connected yet. This panel updates the moment one attaches.
+      </span>
     </div>
-  </Teleport>
+
+    <p class="mcp-text mcp-intro">
+      An agent can already <code>curl</code> an endpoint it controls. What it can't do is see
+      what a <strong>mobile or native app</strong> actually sent. The MCP server bridges that:
+      it gives the agent read access to captured traffic, plus the ability to mock an endpoint
+      and watch how the client reacts.
+    </p>
+
+    <!-- Step 1 -->
+    <section class="form-section mcp-step">
+      <h3 class="mcp-step-head"><span class="mcp-num">1</span> Nothing to install</h3>
+      <p class="mcp-text">
+        The MCP server is part of OpenProxy. Each time the app starts it refreshes a small
+        launcher that runs the installed build, so the path below keeps working after
+        updates and if you move the app:
+      </p>
+      <div class="code-block mcp-code">
+        <pre>{{ BIN }}</pre>
+        <button class="btn sm icon btn-plain mcp-copy" :class="{ ok: copiedKey === 'path', fail: copyFailedKey === 'path' }"
+                :title="copyLabel('path')" :aria-label="copyLabel('path')" @click="copy(BIN, 'path')">
+          <component :is="copiedKey === 'path' ? Check : copyFailedKey === 'path' ? X : Copy" :size="13" :stroke-width="2.2" />
+        </button>
+      </div>
+      <p v-if="!haveRealPath" class="form-hint">
+        Waiting for the backend to report the launcher's location — the path above is where it
+        normally lives. If it never appears, the app couldn't write to that folder; check the
+        backend log for a line starting with <code>[MCP]</code>.
+      </p>
+    </section>
+
+    <!-- Step 2 -->
+    <section class="form-section mcp-step">
+      <h3 class="mcp-step-head"><span class="mcp-num">2</span> Register it with your agent</h3>
+
+      <div class="seg mcp-seg" role="tablist">
+        <button v-for="c in CLIENTS" :key="c.id" role="tab" :aria-selected="client === c.id"
+                class="seg-item" :class="{ active: client === c.id }"
+                @click="client = c.id">{{ c.label }}</button>
+      </div>
+
+      <div class="code-block mcp-code">
+        <pre>{{ snippets[client] }}</pre>
+        <button class="btn sm icon btn-plain mcp-copy" :class="{ ok: copiedKey === 'cfg', fail: copyFailedKey === 'cfg' }"
+                :title="copyLabel('cfg')" :aria-label="copyLabel('cfg')" @click="copy(snippets[client], 'cfg')">
+          <component :is="copiedKey === 'cfg' ? Check : copyFailedKey === 'cfg' ? X : Copy" :size="13" :stroke-width="2.2" />
+        </button>
+      </div>
+
+      <p class="form-hint">{{ CONFIG_HINT[client] }}</p>
+
+      <div class="notice warning mcp-notice">
+        <TriangleAlert :size="15" />
+        <span>
+          <strong>Register once, keep updating.</strong> The launcher path never changes, and the
+          server it starts is always the one inside the currently installed OpenProxy. If an
+          agent's MCP process was running while OpenProxy updated, restart that agent so it picks
+          up the new build; the tools tell you when the two are out of step.
+        </span>
+      </div>
+    </section>
+
+    <!-- Step 3 -->
+    <section class="form-section mcp-step">
+      <h3 class="mcp-step-head"><span class="mcp-num">3</span> Check it</h3>
+      <p class="mcp-text">
+        Keep OpenProxy running — the agent reaches it over a local WebSocket, and the tools
+        fail while the app is closed. Then ask your agent to call
+        <code>get_proxy_status</code>, or run:
+      </p>
+      <div class="code-block mcp-code">
+        <pre>claude mcp list</pre>
+        <button class="btn sm icon btn-plain mcp-copy" :class="{ ok: copiedKey === 'verify', fail: copyFailedKey === 'verify' }"
+                :title="copyLabel('verify')" :aria-label="copyLabel('verify')" @click="copy('claude mcp list', 'verify')">
+          <component :is="copiedKey === 'verify' ? Check : copyFailedKey === 'verify' ? X : Copy" :size="13" :stroke-width="2.2" />
+        </button>
+      </div>
+      <p class="form-hint">
+        &ldquo;Connected&rdquo; there only means the MCP server started. The connection to
+        OpenProxy is opened lazily on the first tool call, so
+        <code>get_proxy_status</code> is the real check. Developers running from a checkout
+        get the same launcher, pointed at the repo venv.
+      </p>
+    </section>
+
+    <!-- Reference -->
+    <section class="form-section">
+      <h3 class="form-section-title">What the agent can do</h3>
+      <div class="form-group">
+        <div v-for="[name, desc] in TOOLS" :key="name" class="form-row mcp-tool">
+          <code class="mcp-tool-name">{{ name }}</code>
+          <span class="mcp-tool-desc">{{ desc }}</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="form-section">
+      <h3 class="form-section-title">Worth knowing</h3>
+      <div class="form-group">
+        <div class="form-row mcp-fact">
+          <span><strong>Agent rules never touch yours.</strong> Mocks an agent installs are kept in a
+            separate list, matched ahead of your own, and shown tagged <span class="badge warning mcp-tag">MCP</span>
+            in the Map Local and Map Remote windows. Clearing them restores your setup exactly.</span>
+        </div>
+        <div class="form-row mcp-fact">
+          <span><strong>Scenarios replace each other wholesale</strong>, so rules never leak from one
+            test into the next.</span>
+        </div>
+        <div class="form-row mcp-fact">
+          <span><strong>Mocks clear automatically if the agent disconnects</strong>, so a crash can't
+            strand you with silently mocked traffic. Its rules are copied into your own lists,
+            switched off, so the work isn't lost.</span>
+        </div>
+        <div class="form-row mcp-fact">
+          <span><strong>Your edits to an agent's rule stick.</strong> Change a mock in Map Local and
+            your values are re-applied every time the agent reinstalls that scenario. Use
+            &ldquo;Revert&rdquo; to hand it back.</span>
+        </div>
+        <div class="form-row mcp-fact">
+          <span><strong>Requests an agent sends itself</strong> (via <code>send_request</code> or
+            <code>replay_request</code>) show a paper-plane icon in the traffic table, and
+            responses it mocked show a robot icon.</span>
+        </div>
+        <div class="form-row mcp-fact">
+          <span><strong>There's no authentication</strong> on the local WebSocket — localhost-only
+            binding is the whole security model. Any local process could already drive it.</span>
+        </div>
+      </div>
+    </section>
+
+    <template #footer>
+      <button class="btn btn-primary" @click="showMcpSetupModal = false">Done</button>
+    </template>
+  </DialogShell>
 </template>
 
 <style scoped>
-.modal-overlay { position: fixed; inset: 0; background: var(--overlay); z-index: 99999; display: flex; justify-content: center; align-items: center; }
-.mcp-modal { background: var(--bg-main); border-radius: 10px; border: 1px solid var(--border); width: 680px; max-width: calc(100vw - 20px); height: 680px; max-height: calc(100vh - 40px); display: flex; flex-direction: column; box-shadow: var(--shadow-lg); overflow: hidden; }
+.mcp-status {
+  display: flex; align-items: center; gap: 8px;
+  padding: 9px 12px; border-radius: 12px;
+  font-size: 12px; color: var(--fg-muted);
+  background: var(--glass-hover);
+}
+.mcp-status.on { background: var(--success-muted); color: var(--fg-primary); }
+.mcp-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-placeholder); flex-shrink: 0; }
+.mcp-status.on .mcp-dot { background: var(--success); box-shadow: 0 0 0 3px var(--success-muted); }
 
-.mcp-header { display: flex; justify-content: space-between; align-items: center; padding: 0 16px; height: 44px; background: var(--bg-sidebar); border-bottom: 1px solid var(--border); flex-shrink: 0; }
-.mcp-title { font-size: 13px; font-weight: 600; color: var(--fg-primary); }
-.mcp-close { background: none; border: none; cursor: pointer; color: var(--fg-muted); padding: 4px; border-radius: 4px; display: flex; align-items: center; }
-.mcp-close:hover { background: var(--surface-hover-strong); color: var(--fg-primary); }
+.mcp-text { margin: 0; font-size: 12px; line-height: 1.6; color: var(--fg-secondary); }
+.mcp-intro { margin-top: 12px; }
+.mcp-text strong, .mcp-fact strong, .mcp-notice strong { color: var(--fg-primary); font-weight: 600; }
 
-.mcp-body { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+.mcp-step { margin-top: 18px; display: flex; flex-direction: column; gap: 8px; }
+.mcp-step-head {
+  display: flex; align-items: center; gap: 8px; margin: 0;
+  font-size: 13px; font-weight: 600; color: var(--fg-primary);
+}
+.mcp-num {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 50%; flex-shrink: 0;
+  background: var(--accent); color: #fff;
+  font-size: 11px; font-weight: 700;
+}
+.mcp-step .form-hint { margin-top: 0; }
 
-.mcp-status { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 6px; font-size: 12px; border: 1px solid var(--border); }
-.mcp-status--on { background: var(--success-muted); border-color: var(--success); color: var(--fg-primary); }
-.mcp-status--off { background: var(--bg-card); color: var(--fg-muted); }
-.mcp-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--fg-muted); flex-shrink: 0; }
-.mcp-status--on .mcp-dot { background: var(--success); }
+.mcp-seg { align-self: flex-start; }
 
-.mcp-intro { font-size: 12px; line-height: 1.6; color: var(--fg-secondary); margin: 0; }
+.mcp-code { display: flex; align-items: flex-start; gap: 6px; padding: 4px 4px 4px 12px; }
+.mcp-code pre {
+  flex: 1; min-width: 0; margin: 0; padding: 6px 0;
+  font: inherit; white-space: pre; overflow-x: auto; word-break: normal;
+}
+.mcp-copy { flex-shrink: 0; }
+.mcp-copy.ok { color: var(--success); }
+.mcp-copy.fail { color: var(--error); }
 
-.mcp-step { display: flex; flex-direction: column; gap: 8px; }
-.mcp-step-head { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--fg-primary); }
-.mcp-num { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--accent-muted); color: var(--accent); font-size: 10px; font-weight: 700; flex-shrink: 0; }
+.mcp-notice { font-size: 11.5px; color: var(--fg-secondary); }
 
-.mcp-note { font-size: 11.5px; line-height: 1.6; color: var(--fg-secondary); margin: 0; }
-.mcp-note--sub { color: var(--fg-muted); font-size: 11px; }
-.mcp-note code, .mcp-intro code, .mcp-warn code, .mcp-list code { font-family: 'Consolas', monospace; background: var(--bg-deepest); padding: 1px 4px; border-radius: 3px; font-size: 10.5px; }
+.mcp-tool { align-items: baseline; gap: 12px; min-height: 0; padding: 7px 12px; }
+.mcp-tool-name {
+  flex: 0 0 160px; font-family: var(--font-mono); font-size: 11px; color: var(--accent);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mcp-tool-desc { flex: 1; min-width: 0; font-size: 11.5px; line-height: 1.5; color: var(--fg-secondary); }
 
-.mcp-code { position: relative; background: var(--bg-deepest); border: 1px solid var(--border); border-radius: 6px; }
-.mcp-code pre { margin: 0; padding: 10px 62px 10px 12px; font-family: 'Consolas', monospace; font-size: 11px; line-height: 1.55; color: var(--fg-primary); white-space: pre; overflow-x: auto; }
-.mcp-copy { position: absolute; top: 6px; right: 6px; font-size: 10px; font-family: inherit; padding: 2px 8px; border-radius: 4px; background: var(--bg-card); border: 1px solid var(--border); color: var(--fg-secondary); cursor: pointer; }
-.mcp-copy:hover { background: var(--surface-hover-strong); color: var(--fg-primary); }
+.mcp-fact { min-height: 0; padding: 8px 12px; font-size: 11.5px; line-height: 1.55; color: var(--fg-secondary); }
+.mcp-tag { height: 15px; padding: 0 5px; font-size: 9px; vertical-align: 1px; }
 
-.mcp-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
-.mcp-tab { font-size: 11px; font-family: inherit; padding: 3px 10px; border-radius: 5px; background: transparent; border: 1px solid var(--border); color: var(--fg-muted); cursor: pointer; }
-.mcp-tab:hover { background: var(--bg-active); color: var(--fg-primary); }
-.mcp-tab.active { background: var(--accent-muted); border-color: var(--accent-border); color: var(--accent); font-weight: 600; }
-
-.mcp-warn { font-size: 11px; line-height: 1.6; color: var(--fg-secondary); background: var(--warning-muted); border: 1px solid var(--warning); border-radius: 6px; padding: 8px 12px; }
-
-.mcp-tools { width: 100%; border-collapse: collapse; font-size: 11px; }
-.mcp-tools td { padding: 4px 8px 4px 0; vertical-align: top; color: var(--fg-secondary); border-bottom: 1px solid var(--border-subtle); line-height: 1.5; }
-.mcp-tools td:first-child { width: 150px; white-space: nowrap; }
-.mcp-tools code { font-family: 'Consolas', monospace; color: var(--accent); font-size: 10.5px; }
-
-.mcp-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; line-height: 1.6; color: var(--fg-secondary); }
-.mcp-inline-tag { font-size: 8px; font-weight: 700; letter-spacing: 0.4px; padding: 1px 4px; border-radius: 3px; background: var(--warning); color: #1a1b1c; }
-
-.mcp-footer { display: flex; justify-content: flex-end; padding: 12px 16px; background: var(--bg-sidebar); border-top: 1px solid var(--border); flex-shrink: 0; }
-.mcp-btn { background: var(--accent); color: #fff; border: none; border-radius: 6px; padding: 6px 24px; font-weight: 500; font-size: 12px; cursor: pointer; }
-.mcp-btn:hover { background: var(--accent-hover); }
+.mcp-text code, .mcp-fact code, .mcp-step .form-hint code {
+  font-family: var(--font-mono); font-size: 11px;
+  padding: 1px 5px; border-radius: 4px; background: var(--glass-pressed); color: var(--fg-primary);
+}
 </style>

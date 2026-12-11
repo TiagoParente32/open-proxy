@@ -88,12 +88,39 @@ body,
   --scrollbar-track: transparent;
   --surface-hover: rgba(255,255,255,0.05);
   --surface-hover-strong: rgba(255,255,255,0.09);
+  --bg-window: var(--bg-main);
+  --bg-sidebar-pane: var(--bg-sidebar);
+  --bg-sidebar-pane-opaque: var(--bg-sidebar);
+  --bg-toolbar: var(--bg-sidebar);
+  --bg-menu: var(--bg-card);
+  --row-alt: transparent;
+  --sidebar-selected-bg: var(--accent-muted);
+  --sidebar-selected-fg: var(--accent);
+  --segment-bg: var(--surface-hover);
+  --segment-selected: var(--bg-active);
+  --bg-window-opaque: var(--bg-sidebar);
+  --glass-bg: color-mix(in srgb, var(--bg-card) 70%, transparent);
+  --glass-bg-strong: color-mix(in srgb, var(--bg-card) 88%, transparent);
+  --glass-border: var(--border-subtle);
+  --glass-edge: var(--border);
+  --glass-highlight: inset 0 1px 0 rgba(255,255,255,0.06);
+  --glass-shadow: var(--shadow-md);
+  --glass-hover: var(--surface-hover-strong);
+  --glass-pressed: var(--bg-active);
+
+  /* Theme-independent design tokens */
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
 }
 
 body {
   margin: 0;
   padding: 0;
-  background-color: var(--bg-main);
+  font-size: 13px;
+  background-color: var(--bg-window);
   color: var(--fg-secondary);
 }
 
@@ -102,3 +129,75 @@ body {
 ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 3px; }
 ::selection { background: var(--selection-bg); }
 
+
+/* Keyboard focus: visible ring only for keyboard users */
+button:focus-visible,
+[role="button"]:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ── Liquid-glass material ──────────────────────────────────────────────
+   Translucent fill + backdrop blur + a bright top edge highlight and a soft
+   drop shadow. On macOS the native window vibrancy shows through as well. */
+.glass {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  border: 0.5px solid var(--glass-edge);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
+}
+.glass-strong {
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: blur(36px) saturate(190%);
+  backdrop-filter: blur(36px) saturate(190%);
+  border: 0.5px solid var(--glass-edge);
+  box-shadow: var(--glass-highlight), var(--shadow-lg);
+}
+
+/* Shared capsule button used across toolbar, status bar and inspector */
+.cap-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 28px; min-width: 28px; padding: 0 8px;
+  border: none; border-radius: 14px;
+  background: transparent; color: var(--fg-secondary);
+  font: inherit; font-size: 12px; font-weight: 500;
+  cursor: default; white-space: nowrap;
+  transition: background 0.15s var(--ease), color 0.15s var(--ease), transform 0.1s var(--ease);
+  -webkit-app-region: no-drag;
+}
+.cap-btn:hover { background: var(--glass-hover); }
+.cap-btn:active { background: var(--glass-pressed); transform: scale(0.96); }
+.cap-btn.on { color: var(--accent); }
+.cap-btn.warn { color: var(--warning); }
+.cap-btn.icon-only { padding: 0; width: 30px; }
+
+/* A group of cap-btns sitting on one glass capsule */
+.cap-group {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 3px; border-radius: 18px;
+}
+
+/* Glass popover menu */
+.glass-menu {
+  position: fixed;
+  min-width: 200px;
+  padding: 6px;
+  border-radius: 12px;
+  z-index: 100000; /* above dialog backdrops (99999) so menus work inside dialogs */
+  font-size: 13px;
+}
+.glass-menu .gm-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 4px 10px; min-height: 24px;
+  border-radius: 6px; color: var(--fg-primary);
+  cursor: default; white-space: nowrap;
+}
+.glass-menu .gm-item:hover { background: var(--accent); color: #fff; }
+.glass-menu .gm-item:hover .gm-hint, .glass-menu .gm-item:hover svg { color: #fff; }
+.glass-menu .gm-item .gm-check { width: 14px; display: inline-flex; color: var(--accent); }
+.glass-menu .gm-hint { margin-left: auto; padding-left: 16px; font-size: 11px; color: var(--fg-muted); }
+.glass-menu .gm-label { padding: 4px 10px 2px; font-size: 11px; font-weight: 600; color: var(--fg-muted); }
+.glass-menu .gm-sep { height: 1px; background: var(--border); margin: 5px 8px; }
