@@ -173,21 +173,41 @@ const generatedCode = computed(() => {
   return '';
 })
 
-const copyCode = () => {
-  navigator.clipboard.writeText(generatedCode.value)
+const copyCode = async () => {
+  if (!(await writeClipboard(generatedCode.value))) return
   copyLabel.value = 'Copied!'
   setTimeout(() => { copyLabel.value = 'Copy' }, 2000)
 }
 
-const copyUrl = () => {
+// Writes the whole string to the clipboard. Falls back to a hidden textarea when the
+// async Clipboard API is unavailable or refuses (e.g. the window isn't focused).
+const writeClipboard = async (text) => {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.setAttribute('readonly', '')
+    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;'
+    document.body.appendChild(ta)
+    ta.select()
+    let ok = false
+    try { ok = document.execCommand('copy') } catch { ok = false }
+    ta.remove()
+    return ok
+  }
+}
+
+const copyUrl = async () => {
   const req = selectedRequest.value;
   if (!req) return;
-  navigator.clipboard.writeText(req.url)
+  if (!(await writeClipboard(req.url))) return
   copyUrlLabel.value = 'Copied!'
   setTimeout(() => { copyUrlLabel.value = 'Copy URL' }, 2000)
 }
 
-const copyCurl = () => {
+const copyCurl = async () => {
   const req = selectedRequest.value;
   if (!req) return;
   const method = req.method.toUpperCase();
@@ -204,7 +224,7 @@ const copyCurl = () => {
     const safeBody = body.replace(/'/g, "'\\''");
     cmd += ` \\\n  -d '${safeBody}'`;
   }
-  navigator.clipboard.writeText(cmd)
+  if (!(await writeClipboard(cmd))) return
   copyCurlLabel.value = 'Copied!'
   setTimeout(() => { copyCurlLabel.value = 'Copy cURL' }, 2000)
 }
@@ -269,19 +289,23 @@ const getHexRows = (req, type) => {
           <span class="sum-method" :style="{ color: getMethodColor(selectedRequest.method) }">{{ selectedRequest.method }}</span>
           <span class="sum-url" :title="selectedRequest.url">{{ selectedRequest.url }}</span>
           <div class="cap-group glass sum-actions">
-            <button class="cap-btn icon-only" @click="copyUrl" :title="copyUrlLabel">
-              <Check v-if="copyUrlLabel === 'Copied!'" :size="15" :stroke-width="2.25" class="ok" />
-              <Link v-else :size="15" :stroke-width="1.75" />
+            <button class="cap-btn labeled" @click="copyUrl" :title="copyUrlLabel">
+              <Check v-if="copyUrlLabel === 'Copied!'" :size="13" :stroke-width="2.25" class="ok" />
+              <Link v-else :size="13" :stroke-width="1.75" />
+              <span class="act-label">{{ copyUrlLabel }}</span>
             </button>
-            <button class="cap-btn icon-only" @click="copyCurl" :title="copyCurlLabel">
-              <Check v-if="copyCurlLabel === 'Copied!'" :size="15" :stroke-width="2.25" class="ok" />
-              <Terminal v-else :size="15" :stroke-width="1.75" />
+            <button class="cap-btn labeled" @click="copyCurl" :title="copyCurlLabel">
+              <Check v-if="copyCurlLabel === 'Copied!'" :size="13" :stroke-width="2.25" class="ok" />
+              <Terminal v-else :size="13" :stroke-width="1.75" />
+              <span class="act-label">{{ copyCurlLabel }}</span>
             </button>
-            <button class="cap-btn icon-only" @click="repeatSelected" title="Repeat request">
-              <RotateCw :size="15" :stroke-width="1.75" />
+            <button class="cap-btn labeled" @click="repeatSelected" title="Repeat request">
+              <RotateCw :size="13" :stroke-width="1.75" />
+              <span class="act-label">Repeat</span>
             </button>
-            <button class="cap-btn icon-only" @click="editSelected" title="Edit and repeat">
-              <SquarePen :size="15" :stroke-width="1.75" />
+            <button class="cap-btn labeled" @click="editSelected" title="Edit and repeat">
+              <SquarePen :size="13" :stroke-width="1.75" />
+              <span class="act-label">Edit</span>
             </button>
           </div>
         </div>
@@ -421,17 +445,28 @@ const getHexRows = (req, type) => {
 .detail-container { display: flex; flex-direction: column; height: 100%; overflow: hidden; background: var(--bg-main); }
 
 /* ── Summary header ── */
-.summary { padding: 10px 12px 8px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
-.sum-top { display: flex; align-items: center; gap: 10px; }
-.sum-method { font-weight: 700; font-size: 12px; letter-spacing: 0.02em; flex-shrink: 0; }
+.summary { padding: 10px 12px 8px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; container-type: inline-size; }
+.sum-top { display: flex; align-items: flex-start; gap: 10px; }
+/* Method and URL sit on the 28px action capsule's centre line; long URLs wrap below it */
+.sum-method { font-weight: 700; font-size: 12px; line-height: 18px; letter-spacing: 0.02em; flex-shrink: 0; padding-top: 5px; }
 .sum-url {
   flex: 1; min-width: 0;
-  font-family: var(--font-mono); font-size: 12px; color: var(--fg-primary);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  padding-top: 5px;
+  font-family: var(--font-mono); font-size: 12px; line-height: 18px; color: var(--fg-primary);
+  white-space: normal; overflow-wrap: anywhere; word-break: break-all;
+  max-height: calc(18px * 6 + 5px); overflow-y: auto;
   user-select: text;
 }
 .sum-actions { flex-shrink: 0; }
 .sum-actions .ok { color: var(--success); }
+/* Action buttons name themselves; the names fold away when the inspector is too narrow to keep the URL readable */
+.sum-actions { padding: 2px; gap: 0; border-radius: 14px; }
+.sum-actions .cap-btn.labeled { height: 24px; min-width: 24px; padding: 0 8px 0 6px; gap: 4px; border-radius: 12px; font-size: 11px; }
+.act-label { line-height: 1; }
+@container (max-width: 460px) {
+  .act-label { display: none; }
+  .sum-actions .cap-btn.labeled { padding: 0; width: 26px; }
+}
 .sum-meta { display: flex; align-items: center; gap: 14px; margin-top: 6px; font-size: 11.5px; color: var(--fg-muted); flex-wrap: wrap; }
 .meta { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
 .meta.dim { margin-left: auto; color: var(--fg-placeholder); }
