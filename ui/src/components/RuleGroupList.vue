@@ -7,19 +7,25 @@
  * `row` slot, so Map Local, Map Remote and Breakpoints keep their own row
  * design and editor while sharing one grouping behaviour.
  *
+ * Groups nest: a subgroup is drawn indented under its parent, with one
+ * coloured rail per level so a row shows every group it sits in.
+ *
  * Drag targets, in the vocabulary of useRuleGroups.applyDrop:
  *   - top / bottom half of a row        → before / after that rule (joins its group)
  *   - a group header                    → appended to that group; its top edge → above the group
+ *                                         (and, dragging a group, its bottom edge → below it)
  *   - the strip under the last row      → end of the list, ungrouped
- * A group header can be dragged too, which carries all of its rules along.
+ * A group header can be dragged too, which carries its rules and subgroups
+ * along — dropped on another header, it becomes that group's subgroup.
  *
  * Groups are made the way browser tab groups are: right-click a rule and
  * choose "Add to new group" — the rule goes in and the naming card opens.
+ * "Add to new subgroup" does the same inside the rule's current group.
  */
 import { ref, computed, nextTick, watch, onBeforeUnmount } from 'vue'
 import { buildBlocks, groupHex } from '../composables/useRuleGroups'
 import GroupEditorPopover from './GroupEditorPopover.vue'
-import { ChevronRight, Pencil, FolderPlus, FolderInput, FolderMinus, Trash2 } from '@lucide/vue'
+import { ChevronRight, Pencil, FolderPlus, FolderTree, FolderInput, FolderMinus, Trash2 } from '@lucide/vue'
 
 const props = defineProps({
   ctl: { type: Object, required: true },              // useRuleGroups() controller
@@ -37,8 +43,31 @@ const blocks = computed(() =>
   })
 )
 
-const rowsOf = (b) => (props.searching ? b.visible : b.rules)
 const isOpen = (b) => props.searching || !b.group.collapsed
+
+// The tree, flattened into what's on screen top to bottom: group headers and
+// rows, each with `path` — the groups above it, outermost first — for its
+// indent and rails. A collapsed group's contents are left out.
+const items = computed(() => {
+  const out = []
+  const walk = (list, path) => {
+    for (const b of list) {
+      if (b.type === 'rule') {
+        // Off-search, a loose rule may still be filtered out; a grouped one never is.
+        if (!path.length && !b.visible) continue
+        out.push({ type: 'rule', key: `r${b.rule.id}`, rule: b.rule, path })
+        continue
+      }
+      out.push({ type: 'group', key: `g${b.group.id}`, block: b, path })
+      if (isOpen(b)) walk(b.children, [...path, b.group])
+    }
+  }
+  walk(blocks.value, [])
+  return out
+})
+
+const INDENT = 10   // px per nesting level
+const railStyle = (g, i, depth) => ({ '--g': groupHex(g.color), left: `${4 + (i - depth) * INDENT}px` })
 
 // ---- drag & drop -----------------------------------------------------------
 
@@ -59,7 +88,7 @@ const hoverRow = (e, rule) => {
   if (!drag.value) return
   const d = drag.value
   if (d.type === 'rule' && sid(rule.id) === sid(d.id)) { hover.value = null; return }
-  if (d.type === 'group' && sid(rule.group_id) === sid(d.id)) { hover.value = null; return }
+  if (d.type === 'group' && props.ctl.isWithin(rule.group_id, d.id)) { hover.value = null; return }
   const rect = e.currentTarget.getBoundingClientRect()
   const before = e.clientY < rect.top + rect.height / 2
   hover.value = { kind: before ? 'before' : 'after', ruleId: rule.id }
@@ -70,11 +99,14 @@ const hoverHeader = (e, b) => {
   if (!drag.value) return
   const d = drag.value
   const gid = b.group.id
-  if (d.type === 'group' && sid(gid) === sid(d.id)) { hover.value = null; return }
+  if (d.type === 'group' && props.ctl.isWithin(gid, d.id)) { hover.value = null; return }
   const rect = e.currentTarget.getBoundingClientRect()
   if (d.type === 'group') {
-    const before = e.clientY < rect.top + rect.height / 2
-    hover.value = { kind: before ? 'before-group' : 'after-group', groupId: gid }
+    // Edges place the dragged group beside this one; the middle nests it inside.
+    const y = (e.clientY - rect.top) / rect.height
+    hover.value = y < 0.25 ? { kind: 'before-group', groupId: gid }
+      : y > 0.75 ? { kind: 'after-group', groupId: gid }
+      : { kind: 'into', groupId: gid }
   } else {
     const above = e.clientY < rect.top + rect.height * 0.25
     hover.value = above ? { kind: 'before-group', groupId: gid } : { kind: 'into', groupId: gid }
@@ -93,10 +125,14 @@ const finishDrop = () => {
   endDrag()
 }
 
+// While a group is dragged, everything it carries along is dimmed with it.
+const inDraggedGroup = (groupId) =>
+  drag.value?.type === 'group' && groupId != null && props.ctl.isWithin(groupId, drag.value.id)
+
 const rowClass = (rule) => {
   const h = hover.value
   return {
-    'rg-dragging': drag.value?.type === 'rule' && sid(drag.value.id) === sid(rule.id),
+    'rg-dragging': (drag.value?.type === 'rule' && sid(drag.value.id) === sid(rule.id)) || inDraggedGroup(rule.group_id),
     'rg-drop-before': h?.kind === 'before' && sid(h.ruleId) === sid(rule.id),
     'rg-drop-after': h?.kind === 'after' && sid(h.ruleId) === sid(rule.id),
   }
@@ -107,7 +143,7 @@ const headerClass = (b) => {
   const same = h && sid(h.groupId) === sid(b.group.id)
   return {
     'rg-collapsed': !isOpen(b),
-    'rg-dragging': drag.value?.type === 'group' && sid(drag.value.id) === sid(b.group.id),
+    'rg-dragging': inDraggedGroup(b.group.id),
     'rg-drop-into': same && h.kind === 'into',
     'rg-drop-before': same && h.kind === 'before-group',
     'rg-drop-after': same && h.kind === 'after-group',
@@ -144,20 +180,31 @@ const openMenu = (e, rule) => {
 const closeMenu = () => { menu.value = null }
 
 const menuGroup = computed(() => (menu.value ? props.ctl.findGroup(menu.value.rule.group_id) : null))
-const otherGroups = computed(() =>
-  props.ctl.groups.value.filter(g => sid(g.id) !== sid(menuGroup.value?.id))
+// Every group as an indented tree in sidebar order. The rule's own group
+// stays listed, greyed out, so its subgroups don't look like they belong to
+// the group above it.
+const menuOutline = computed(() =>
+  props.ctl.outline().map(o => ({ ...o, current: sid(o.group.id) === sid(menuGroup.value?.id) }))
 )
+const otherGroups = computed(() => menuOutline.value.filter(o => !o.current))
 
-/** "Add to new group": the rule goes in and the card opens to name it. */
-const newGroupWith = async (rule) => {
+/**
+ * "Add to new group": the rule goes in and the card opens to name it. With
+ * `parentId` the new group is a subgroup of that one.
+ */
+const newGroupWith = async (rule, parentId = null) => {
   closeMenu()
-  const group = props.ctl.createGroup({ ruleIds: [rule.id] })
+  const group = props.ctl.createGroup({ ruleIds: [rule.id], parentId })
   await nextTick()
   openEditor(group, headerEl(group.id))
 }
 
 const addToGroup = (rule, group) => { closeMenu(); props.ctl.assign(rule.id, group.id) }
-const removeFromGroup = (rule) => { closeMenu(); props.ctl.assign(rule.id, null) }
+// Out of a subgroup means up into the group around it.
+const removeFromGroup = (rule) => {
+  closeMenu()
+  props.ctl.assign(rule.id, props.ctl.parentGroup(rule.group_id)?.id ?? null)
+}
 const deleteRule = (rule) => { closeMenu(); emit('delete-rule', rule.id) }
 
 // Escape closes the menu without also closing the window behind it.
@@ -173,51 +220,44 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 
 <template>
   <div ref="listEl" class="rg-list" :class="{ 'rg-is-dragging': !!drag }">
-    <template v-for="b in blocks" :key="b.type === 'group' ? `g${b.group.id}` : `r${b.rule.id}`">
+    <template v-for="it in items" :key="it.key">
 
-      <template v-if="b.type === 'group'">
-        <div class="rg-header" :class="headerClass(b)" :style="{ '--g': groupHex(b.group.color) }"
-             :data-group="b.group.id" draggable="true" :title="b.group.name || 'Untitled group'"
-             @dragstart="startDrag($event, { type: 'group', id: b.group.id })" @dragend="endDrag"
-             @dragover.prevent="hoverHeader($event, b)" @drop.prevent="finishDrop"
-             @click="ctl.toggleCollapsed(b.group.id)"
-             @contextmenu.prevent="openEditor(b.group, $event.currentTarget)">
-          <ChevronRight class="rg-chevron" :class="{ open: isOpen(b) }" :size="12" :stroke-width="2.5" />
+      <div v-if="it.type === 'group'" class="rg-header" :class="headerClass(it.block)"
+           :style="{ '--g': groupHex(it.block.group.color), marginLeft: `${it.path.length * INDENT}px` }"
+           :data-group="it.block.group.id" :data-depth="it.path.length" draggable="true"
+           :title="ctl.pathOf(it.block.group.id).map(g => g.name || 'Untitled group').join(' › ')"
+           @dragstart="startDrag($event, { type: 'group', id: it.block.group.id })" @dragend="endDrag"
+           @dragover.prevent="hoverHeader($event, it.block)" @drop.prevent="finishDrop"
+           @click="ctl.toggleCollapsed(it.block.group.id)"
+           @contextmenu.prevent="openEditor(it.block.group, $event.currentTarget)">
+        <span v-for="(g, i) in it.path" :key="g.id" class="rg-rail" :style="railStyle(g, i, it.path.length)"></span>
+        <ChevronRight class="rg-chevron" :class="{ open: isOpen(it.block) }" :size="12" :stroke-width="2.5" />
 
-          <input type="checkbox" class="check rg-check"
-                 :title="ctl.activeState(b.group.id) === 'all' ? 'Switch the whole group off' : 'Switch the whole group on'"
-                 :checked="ctl.activeState(b.group.id) === 'all'"
-                 :indeterminate="ctl.activeState(b.group.id) === 'some'"
-                 :disabled="!b.rules.length" @click.stop @change="ctl.toggleActive(b.group.id)" />
+        <input type="checkbox" class="check rg-check"
+               :title="ctl.activeState(it.block.group.id) === 'all' ? 'Switch the whole group off' : 'Switch the whole group on'"
+               :checked="ctl.activeState(it.block.group.id) === 'all'"
+               :indeterminate="ctl.activeState(it.block.group.id) === 'some'"
+               :disabled="!it.block.rules.length" @click.stop @change="ctl.toggleActive(it.block.group.id)" />
 
-          <span class="rg-name" :class="{ 'rg-name--untitled': !b.group.name }">
-            {{ b.group.name || 'Untitled group' }}
-          </span>
-          <span class="rg-count" :title="`${b.rules.length} rule${b.rules.length === 1 ? '' : 's'}`">{{ b.rules.length }}</span>
+        <span class="rg-name" :class="{ 'rg-name--untitled': !it.block.group.name }">
+          {{ it.block.group.name || 'Untitled group' }}
+        </span>
+        <span class="rg-count" :title="`${it.block.rules.length} rule${it.block.rules.length === 1 ? '' : 's'}`">{{ it.block.rules.length }}</span>
 
-          <button type="button" class="rg-edit" title="Rename, recolour or remove this group"
-                  @click.stop="openEditor(b.group, $event.currentTarget.parentElement)">
-            <Pencil :size="12" :stroke-width="2" />
-          </button>
-        </div>
+        <button type="button" class="rg-edit" title="Rename, recolour or remove this group"
+                @click.stop="openEditor(it.block.group, $event.currentTarget.parentElement)">
+          <Pencil :size="12" :stroke-width="2" />
+        </button>
+      </div>
 
-        <template v-if="isOpen(b)">
-          <div v-for="rule in rowsOf(b)" :key="rule.id"
-               class="rg-item rg-item--grouped" :class="rowClass(rule)" :style="{ '--g': groupHex(b.group.color) }"
-               draggable="true"
-               @dragstart.stop="startDrag($event, { type: 'rule', id: rule.id })" @dragend="endDrag"
-               @dragover.prevent="hoverRow($event, rule)" @drop.prevent.stop="finishDrop"
-               @contextmenu.prevent="openMenu($event, rule)">
-            <slot name="row" :rule="rule" :group="b.group" />
-          </div>
-        </template>
-      </template>
-
-      <div v-else-if="b.visible" class="rg-item" :class="rowClass(b.rule)" draggable="true"
-           @dragstart.stop="startDrag($event, { type: 'rule', id: b.rule.id })" @dragend="endDrag"
-           @dragover.prevent="hoverRow($event, b.rule)" @drop.prevent.stop="finishDrop"
-           @contextmenu.prevent="openMenu($event, b.rule)">
-        <slot name="row" :rule="b.rule" :group="null" />
+      <div v-else class="rg-item" :class="[rowClass(it.rule), { 'rg-item--grouped': it.path.length }]"
+           :style="it.path.length ? { paddingLeft: `${it.path.length * INDENT}px` } : null"
+           draggable="true"
+           @dragstart.stop="startDrag($event, { type: 'rule', id: it.rule.id })" @dragend="endDrag"
+           @dragover.prevent="hoverRow($event, it.rule)" @drop.prevent.stop="finishDrop"
+           @contextmenu.prevent="openMenu($event, it.rule)">
+        <span v-for="(g, i) in it.path" :key="g.id" class="rg-rail" :style="railStyle(g, i, 0)"></span>
+        <slot name="row" :rule="it.rule" :group="it.path[it.path.length - 1] || null" />
       </div>
     </template>
 
@@ -241,6 +281,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
           <FolderPlus :size="14" :stroke-width="1.75" />
           Add to New Group
         </button>
+        <button v-if="menuGroup" type="button" class="gm-item rg-menu-item" role="menuitem" @click="newGroupWith(menu.rule, menuGroup.id)">
+          <FolderTree :size="14" :stroke-width="1.75" />
+          <span class="rg-menu-text">Add to New Subgroup</span>
+        </button>
 
         <div v-if="otherGroups.length" class="gm-item rg-menu-item rg-menu-item--sub" :class="{ open: menu.sub }"
              role="menuitem" aria-haspopup="true"
@@ -249,10 +293,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
           <span class="rg-menu-sub-label">{{ menuGroup ? 'Move to Group' : 'Add to Group' }}</span>
           <ChevronRight :size="12" :stroke-width="2.25" />
           <div v-show="menu.sub" class="glass-strong rg-submenu" :class="{ 'rg-submenu--left': menu.subLeft }" role="menu">
-            <button v-for="g in otherGroups" :key="g.id" type="button" class="gm-item rg-menu-item" role="menuitem"
-                    @click.stop="addToGroup(menu.rule, g)">
-              <span class="rg-menu-dot" :style="{ background: groupHex(g.color) }"></span>
-              <span class="rg-menu-text">{{ g.name || 'Untitled group' }}</span>
+            <button v-for="o in menuOutline" :key="o.group.id" type="button" class="gm-item rg-menu-item" role="menuitem"
+                    :class="{ 'rg-menu-item--current': o.current }" :disabled="o.current"
+                    :style="{ paddingLeft: `${10 + o.depth * 14}px` }" @click.stop="addToGroup(menu.rule, o.group)">
+              <span class="rg-menu-dot" :style="{ background: groupHex(o.group.color) }"></span>
+              <span class="rg-menu-text">{{ o.group.name || 'Untitled group' }}</span>
             </button>
           </div>
         </div>
@@ -316,13 +361,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 
 /* ---- rows --------------------------------------------------------------- */
 .rg-item { position: relative; margin-top: 1px; }
-/* Grouped rows hang off a coloured rail, like tabs in a browser tab group. */
-.rg-item--grouped { padding-left: 10px; }
+/* Grouped rows hang off a coloured rail, like tabs in a browser tab group —
+   one rail per level, so a subgroup's rows show every group they're in. Rows
+   are indented inline, by depth. */
 .rg-item--grouped + .rg-item:not(.rg-item--grouped) { margin-top: 6px; }
-.rg-item--grouped::before {
-  content: ''; position: absolute; left: 4px; top: 2px; bottom: 2px; width: 3px;
-  border-radius: 2px; background: var(--g); opacity: 0.85;
+.rg-rail {
+  position: absolute; top: 2px; bottom: 2px; width: 3px;
+  border-radius: 2px; background: var(--g); opacity: 0.85; pointer-events: none;
 }
+/* A subgroup's header keeps its parents' rails running past it. */
+.rg-header .rg-rail { top: -1px; bottom: -1px; }
 
 /* ---- drag feedback ------------------------------------------------------ */
 .rg-dragging { opacity: 0.35; }
@@ -361,6 +409,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 .rg-menu-item--sub { user-select: none; overflow: visible; }
 .rg-menu-item--sub.open:not(:hover) { background: var(--glass-hover); }
 .rg-menu-sub-label { flex: 1; }
+.glass-menu .rg-menu-item--current, .glass-menu .rg-menu-item--current:hover { background: transparent; color: var(--fg-muted); }
 .rg-menu-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.15); }
 .rg-menu-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rg-submenu {
