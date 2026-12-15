@@ -30,8 +30,15 @@ ol{{padding-left:20px;line-height:1.5}}small{{color:#6e6e73}}
 <h1>OpenProxy CA certificate</h1>
 <p><a class="btn" href="/{filename}">Download certificate</a></p>
 <p><strong>Android</strong></p>
-<ol><li>Settings › Security › Encryption &amp; credentials › Install a certificate › CA certificate</li>
-<li>Choose <code>{filename}</code> from Downloads.</li></ol>
+<ol><li>Download the certificate above. On Android 11 and later, tapping the file doesn't install it.</li>
+<li>Open Settings and search for <b>CA certificate</b>, or go to:
+<ul>
+<li>Android 13 to 16: Security &amp; privacy › More security &amp; privacy › Encryption &amp; credentials › Install a certificate › CA certificate</li>
+<li>Android 11 and 12: Security › Advanced › Encryption &amp; credentials › Install a certificate › CA certificate</li>
+<li>Android 10 and older: Security › Encryption &amp; credentials › Install from storage</li>
+<li>Samsung: Security and privacy › More security settings › Install from device storage › CA certificate</li>
+</ul></li>
+<li>Tap <b>Install anyway</b> and choose <code>{filename}</code> from Downloads. The phone needs a screen lock.</li></ol>
 <p><strong>iOS</strong></p>
 <ol><li>Settings › General › VPN &amp; Device Management › install the profile.</li>
 <li>Settings › General › About › Certificate Trust Settings › turn it on.</li></ol>

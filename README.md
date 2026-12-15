@@ -119,7 +119,7 @@ OpenProxy supports both **Android emulators** and **physical Android devices**. 
 1. **Automated (root) setup**: Create a "Google APIs" emulator (**not** "Google Play" — those images are non-rooted). Start it normally from Android Studio or the command line — no special flags needed. Then in OpenProxy, open the **Devices** setup and click your emulator — it runs `adb root` and pushes the mitmproxy certificate directly, so no writable-system remount is required.
 
    > If the automated install fails (e.g. `adb root` is rejected, or the image turns out not to be rooted), fall back to visiting `http://mitm.it` in the emulator browser and installing the certificate manually as described in step 2 below — just in case.
-2. **Manual (non-root) setup**: In the emulator, go to **Settings → Network & Internet → Internet**, long-press your Wi-Fi network → **Modify network → Advanced options**, and set **Proxy** to **Manual** using host `10.0.2.2` and the port shown in OpenProxy's toolbar (starts at `9090`). Then visit `http://mitm.it` in the emulator browser to download and install the certificate under **Settings → Security → Encryption & Credentials → Install a certificate → CA Certificate**.
+2. **Manual (non-root) setup**: In the emulator, go to **Settings → Network & Internet → Internet**, long-press your Wi-Fi network → **Modify network → Advanced options**, and set **Proxy** to **Manual** using host `10.0.2.2` and the port shown in OpenProxy's toolbar (starts at `9090`). Then visit `http://mitm.it` in the emulator browser to download the certificate, then install it as described in [Installing the certificate on Android](#installing-the-certificate-on-android).
 3. **App-level HTTPS interception**: Modern Android (API 24+) ignores user-installed certificates by default for apps you build yourself. Add a `network_security_config.xml` referenced from `AndroidManifest.xml` to explicitly trust user certificates in debug builds — OpenProxy's **App Config** tab generates both files for you (with notes for React Native / Flutter / Expo projects).
 
 ### Physical Android Device
@@ -127,7 +127,20 @@ OpenProxy supports both **Android emulators** and **physical Android devices**. 
 1. Ensure your phone and computer are on the **same Wi-Fi network**.
 2. Go to **Settings → Wi-Fi**, tap the gear next to your network, set **Proxy** to **Manual**, and enter the hostname/port shown in OpenProxy.
 3. Open the browser on your phone, go to `http://mitm.it`, and tap the **Android** button to download the certificate.
-4. Install it via **Settings → Security → Encryption & Credentials → Install a certificate → CA Certificate**.
+4. Install it as described in [Installing the certificate on Android](#installing-the-certificate-on-android).
+
+#### Installing the certificate on Android
+
+On Android 11 and later, tapping the downloaded file doesn't install a CA certificate. Install it from Settings instead (searching Settings for **CA certificate** works on every version). The phone needs a screen lock.
+
+| Android version | Path |
+|---|---|
+| 13 – 16 (Pixel and most phones) | **Settings → Security & privacy → More security & privacy → Encryption & credentials → Install a certificate → CA certificate** |
+| 11 – 12 | **Settings → Security → Advanced** (or **More security settings**) **→ Encryption & credentials → Install a certificate → CA certificate** |
+| 10 and older | **Settings → Security** (→ **Advanced**) **→ Encryption & credentials → Install from storage**, or tap the downloaded file; choose **VPN and apps** |
+| Samsung (One UI) | **Settings → Security and privacy** (older: **Biometrics and security**) **→ More security settings** (older: **Other security settings**) **→ Install from device storage → CA certificate** |
+
+Tap **Install anyway** when Android warns you. To check it worked, open **Encryption & credentials → Trusted credentials → User**.
 
 ### VPN Mode (physical devices, no manual proxy config)
 
