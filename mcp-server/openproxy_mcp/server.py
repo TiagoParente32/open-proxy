@@ -108,10 +108,11 @@ class RuleOperation(TypedDict):
         "wins). update: merge `fields` into the rule with `id`. delete: remove "
         "the rule with `id`. move: put the rule with `id` at `position`. "
         "add_group: create `group` and file `rule_ids` (at least one) under "
-        "it. update_group: merge `fields` (name, color) into the group with "
-        "`id`. delete_group: dissolve the group with `id`; its rules stay, "
-        "ungrouped. A group whose last rule is deleted or moved out is "
-        "removed automatically."))]
+        "it. update_group: merge `fields` (name, color, parent_id) into the "
+        "group with `id`. delete_group: dissolve the group with `id`; its "
+        "rules and subgroups stay, moved up into its parent group (ungrouped "
+        "at the top level). A group with no rules left, in it or its "
+        "subgroups, is removed automatically."))]
     id: NotRequired[Annotated[int | float | str, Field(
         description="Rule id (update / delete / move) or group id "
                     "(update_group / delete_group) from list_mock_rules.")]]
@@ -123,12 +124,14 @@ class RuleOperation(TypedDict):
     fields: NotRequired[Annotated[dict[str, Any], Field(
         description="For update: the fields to change, same names as `rule` "
                     "(group_id null takes a rule out of its group). For "
-                    "update_group: name and/or color.")]]
+                    "update_group: name, color and/or parent_id (null moves "
+                    "the group to the top level).")]]
     position: NotRequired[Annotated[int, Field(
         description="For add / move: index in the list, 0 = first. Clamped.", ge=0)]]
     group: NotRequired[Annotated[dict[str, Any], Field(description=(
-        "For add_group: name (up to 60 chars) and color, one of grey, blue, "
-        "red, yellow, green, pink, purple, cyan, orange."))]]
+        "For add_group: name (up to 60 chars), color, one of grey, blue, "
+        "red, yellow, green, pink, purple, cyan, orange, and optionally "
+        "parent_id to create it as a subgroup of an existing group."))]]
     rule_ids: NotRequired[Annotated[list[int | float | str], Field(
         description="For add_group: rules to put in the new group straight away.")]]
 
@@ -418,8 +421,10 @@ async def list_mock_rules() -> dict:
 
     The user may have sorted rules into colour-coded groups, like browser tab
     groups: `map_local_groups` / `map_remote_groups` list them and a grouped
-    rule carries the group's id as `group_id`. A group's rules sit together
-    in the list.
+    rule carries the group's id as `group_id`. Groups nest: a subgroup
+    carries its parent's id as `parent_id`, and a rule in a subgroup is also
+    part of every group above it. A group's rules, its subgroups' included,
+    sit together in the list.
     """
     return await _call("AGENT_LIST_RULES")
 
@@ -445,7 +450,8 @@ async def edit_mock_rules(
     Call list_mock_rules first for ids and the current order. Returns the
     resulting list and groups. Groups: create one with add_group (naming the
     rules to put in it), file a rule under an existing one by setting its
-    group_id, rename or recolour with update_group, dissolve with delete_group.
+    group_id, rename, recolour or nest with update_group (parent_id), dissolve
+    with delete_group. To make a subgroup, pass parent_id in add_group.
     """
     return await _call("AGENT_EDIT_RULES", {"kind": kind, "operations": operations})
 

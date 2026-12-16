@@ -3,10 +3,11 @@
  * The small card that names and colours a group — the same one Chrome shows
  * when you create a tab group. Anchored under whatever opened it (a group
  * header, or the editor's group picker) and closed by a click anywhere else.
+ * A subgroup's card can also move it out to the level above.
  */
 import { ref, computed, onMounted, nextTick } from 'vue'
 import { GROUP_COLORS, groupHex } from '../composables/useRuleGroups'
-import { ChevronsDownUp, ChevronsUpDown, Ungroup, Trash2 } from '@lucide/vue'
+import { ChevronsDownUp, ChevronsUpDown, Ungroup, FolderOutput, Trash2 } from '@lucide/vue'
 
 const props = defineProps({
   group: { type: Object, required: true },
@@ -28,7 +29,12 @@ const style = computed(() => {
   return { left: `${left}px`, top: `${top}px` }
 })
 
+// Rules and subgroups are counted all the way down: deleting takes them all.
 const count = computed(() => props.ctl.membersOf(props.group.id).length)
+const subgroups = computed(() =>
+  props.ctl.groups.value.filter(g => g !== props.group && props.ctl.isWithin(g.id, props.group.id)).length
+)
+const parent = computed(() => props.ctl.parentGroup(props.group.id))
 
 onMounted(async () => {
   await nextTick()
@@ -41,9 +47,16 @@ const ungroup = () => {
   emit('close')
 }
 
+const moveOut = () => {
+  props.ctl.setParent(props.group.id, props.ctl.parentGroup(parent.value.id)?.id ?? null)
+  emit('close')
+}
+
 const deleteGroup = () => {
   const n = count.value
-  if (n && !window.confirm(`Delete this group and the ${n} rule${n === 1 ? '' : 's'} in it?`)) return
+  const subs = subgroups.value
+  const what = `the ${n} rule${n === 1 ? '' : 's'}` + (subs ? ` and ${subs} subgroup${subs === 1 ? '' : 's'}` : '')
+  if (n && !window.confirm(`Delete this group and ${what} in it?`)) return
   const gone = props.ctl.deleteGroup(props.group.id)
   emit('deleted', gone)
   emit('close')
@@ -75,6 +88,10 @@ const deleteGroup = () => {
         <button type="button" class="gm-item rg-action" @click="ungroup">
           <Ungroup :size="14" :stroke-width="1.75" />
           Ungroup
+        </button>
+        <button v-if="parent" type="button" class="gm-item rg-action" @click="moveOut">
+          <FolderOutput :size="14" :stroke-width="1.75" />
+          <span class="rg-action-text">Move Out of “{{ parent.name || 'Untitled group' }}”</span>
         </button>
         <div class="gm-sep"></div>
         <button type="button" class="gm-item rg-action rg-action--danger" @click="deleteGroup">
@@ -116,6 +133,7 @@ const deleteGroup = () => {
   font: inherit; font-size: 13px; color: var(--fg-primary); cursor: default; white-space: nowrap;
 }
 .rg-action svg { flex-shrink: 0; color: var(--fg-secondary); }
+.rg-action-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rg-action:hover { background: var(--accent); color: #fff; }
 .rg-action:hover svg { color: #fff; }
 .rg-action--danger, .rg-action--danger svg { color: var(--error); }

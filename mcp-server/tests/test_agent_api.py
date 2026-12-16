@@ -1215,6 +1215,93 @@ async def test_rule_groups(ws_port):
         await asyncio.sleep(0.2)
 
 
+async def test_nested_rule_groups(ws_port):
+    """Groups nest: a subgroup's rules count towards every group above it,
+    stay together with them, and dissolving or emptying a level keeps the
+    rest of the tree."""
+    print("\n== nested rule groups ==")
+    async with websockets.connect(f"ws://127.0.0.1:{ws_port}") as agent, \
+               websockets.connect(f"ws://127.0.0.1:{ws_port}") as ui:
+        await agent_call(agent, "AGENT_HELLO", {"client": "nested-groups-test"}, req_id="n0")
+
+        def mock(i, label, **extra):
+            return {"id": i, "active": True, "label": label, "method": "ANY",
+                    "pattern": f"*/api/{label}*", "status": 200, "headers": "", "body": "",
+                    "body_source": "inline", "file_path": "", **extra}
+
+        # "Checkout" holds a "Happy" and an "Errors" subgroup, scattered in
+        # the list; "Loop" names a parent that would put it inside itself.
+        await ui.send(json.dumps({"type": "UPDATE_MAP_LOCAL_RULES", "rules": [
+            mock(1, "ok", group_id=11), mock(2, "loose"), mock(3, "fail", group_id=12),
+            mock(4, "cart", group_id=10), mock(5, "ok2", group_id=11), mock(6, "self", group_id=20),
+        ], "groups": [
+            {"id": 10, "name": "Checkout", "color": "blue"},
+            {"id": 11, "name": "Happy", "color": "green", "parent_id": 10},
+            {"id": 12, "name": "Errors", "color": "red", "parent_id": 10},
+            {"id": 20, "name": "Loop", "color": "grey", "parent_id": 20},
+            {"id": 30, "name": "Empty parent", "color": "grey"},
+        ]}))
+        await asyncio.sleep(0.2)
+
+        listed = await agent_call(agent, "AGENT_LIST_RULES", req_id="n1")
+        views = {g["id"]: g for g in listed["map_local_groups"]}
+        check("subgroups are listed with parent_id",
+              views[11].get("parent_id") == 10 and "parent_id" not in views[10], str(views))
+
+        # Any edit regroups the list: each group's whole subtree sits together.
+        res = await agent_call(agent, "AGENT_EDIT_RULES", {"kind": "map_local", "operations": [
+            {"op": "update_group", "id": 10, "fields": {"name": "Checkout flow"}},
+        ]}, req_id="n2")
+        check("a group's subgroups sit together with it",
+              [r["id"] for r in res["rules"]] == [1, 5, 3, 4, 2, 6], str([r["id"] for r in res["rules"]]))
+        check("a group with no rules anywhere under it is removed, a parent of rules kept",
+              sorted(g["id"] for g in res["groups"]) == [10, 11, 12, 20], str(res["groups"]))
+
+        # Nest, create a subgroup, and refuse loops.
+        res = await agent_call(agent, "AGENT_EDIT_RULES", {"kind": "map_local", "operations": [
+            {"op": "add_group", "group": {"name": "Edge", "color": "yellow", "parent_id": 12}, "rule_ids": [2]},
+            {"op": "update_group", "id": 20, "fields": {"parent_id": 10}},
+        ]}, req_id="n3")
+        edge = next(g for g in res["groups"] if g["name"] == "Edge")
+        check("add_group can create a subgroup", edge.get("parent_id") == 12, str(edge))
+        check("rules follow their group into its new parent",
+              [r["id"] for r in res["rules"]] == [1, 5, 3, 2, 4, 6], str([r["id"] for r in res["rules"]]))
+        for label, ops, needle in [
+            ("nesting a group in its own subgroup",
+             [{"op": "update_group", "id": 10, "fields": {"parent_id": edge["id"]}}], "inside itself"),
+            ("nesting a group in itself", [{"op": "update_group", "id": 12, "fields": {"parent_id": 12}}], "inside itself"),
+            ("an unknown parent", [{"op": "update_group", "id": 12, "fields": {"parent_id": 4242}}], "4242"),
+        ]:
+            try:
+                await agent_call(agent, "AGENT_EDIT_RULES", {"kind": "map_local", "operations": ops}, req_id="n4")
+                check(f"{label} is rejected", False, "no error")
+            except RuntimeError as e:
+                check(f"{label} is rejected", needle in str(e), str(e)[:90])
+
+        # Dissolving a middle level moves its rules and subgroups up a level.
+        res = await agent_call(agent, "AGENT_EDIT_RULES", {"kind": "map_local", "operations": [
+            {"op": "delete_group", "id": 12},
+        ]}, req_id="n5")
+        by_id = {r["id"]: r for r in res["rules"]}
+        edge = next(g for g in res["groups"] if g["name"] == "Edge")
+        check("a dissolved subgroup's rules move up into its parent", by_id[3].get("group_id") == 10, str(by_id[3]))
+        check("a dissolved subgroup's subgroups move up into its parent", edge.get("parent_id") == 10, str(edge))
+
+        # Moving a group to the top level, then dissolving a top-level parent.
+        res = await agent_call(agent, "AGENT_EDIT_RULES", {"kind": "map_local", "operations": [
+            {"op": "update_group", "id": 11, "fields": {"parent_id": None}},
+            {"op": "delete_group", "id": 10},
+        ]}, req_id="n6")
+        views = {g["id"]: g for g in res["groups"]}
+        check("parent_id null moves a group to the top level", "parent_id" not in views[11], str(views))
+        check("dissolving a top-level group ungroups its rules and lifts its subgroups",
+              "group_id" not in next(r for r in res["rules"] if r["id"] == 3)
+              and "parent_id" not in views[edge["id"]], str(res))
+
+        await ui.send(json.dumps({"type": "UPDATE_MAP_LOCAL_RULES", "rules": [], "groups": []}))
+        await asyncio.sleep(0.2)
+
+
 async def test_rule_validation(ws_port):
     """Malformed rules fail at install time, not as a 500 at match time."""
     print("\n== rule validation ==")
@@ -1640,6 +1727,60 @@ async def test_bundled_mcp_entry(ws_port, home):
                 check(f"{label}: status carries the launcher path", data.get("mcp_command") == shim)
 
     await probe(sys.executable, [str(REPO_ROOT / "main.py"), "--mcp"], "main.py --mcp")
+
+    # Nested groups end to end through the real MCP tools, not just the
+    # websocket protocol: the tool schema must let parent_id through.
+    async with websockets.connect(f"ws://127.0.0.1:{ws_port}") as ui:
+        await ui.send(json.dumps({"type": "UPDATE_MAP_LOCAL_RULES", "rules": [
+            {"id": 71, "active": True, "label": "ok", "method": "ANY", "pattern": "*/mcp/ok*",
+             "status": 200, "headers": "", "body": "", "body_source": "inline", "file_path": ""},
+            {"id": 72, "active": True, "label": "fail", "method": "ANY", "pattern": "*/mcp/fail*",
+             "status": 500, "headers": "", "body": "", "body_source": "inline", "file_path": ""},
+        ], "groups": []}))
+        await asyncio.sleep(0.2)
+        params = StdioServerParameters(command=sys.executable, args=[str(REPO_ROOT / "main.py"), "--mcp"],
+                                       env={**os.environ, "OPENPROXY_WS_PORT": str(ws_port)})
+        async with stdio_client(params) as (read, write):
+            async with ClientSession(read, write) as session:
+                await asyncio.wait_for(session.initialize(), timeout=30)
+
+                async def tool(name, args):
+                    res = await session.call_tool(name, args)
+                    data = json.loads(res.content[0].text) if res.content else {}
+                    # Backend errors reach the model as data, not as a tool error.
+                    if res.is_error or "error" in data:
+                        raise RuntimeError(data.get("error") or str(data))
+                    return data
+
+                res = await tool("edit_mock_rules", {"kind": "map_local", "operations": [
+                    {"op": "add_group", "group": {"name": "Checkout", "color": "blue"}, "rule_ids": [71, 72]},
+                ]})
+                parent = res["groups"][0]["id"]
+                res = await tool("edit_mock_rules", {"kind": "map_local", "operations": [
+                    {"op": "add_group", "group": {"name": "Errors", "color": "red", "parent_id": parent},
+                     "rule_ids": [72]},
+                ]})
+                sub = next((g for g in res["groups"] if g["name"] == "Errors"), {})
+                check("MCP: add_group creates a subgroup", sub.get("parent_id") == parent, str(res["groups"]))
+                listed = await tool("list_mock_rules", {})
+                check("MCP: list_mock_rules shows the nesting",
+                      any(g.get("parent_id") == parent for g in listed["map_local_groups"])
+                      and next(r for r in listed["map_local"] if r["id"] == 72).get("group_id") == sub.get("id"),
+                      str(listed["map_local_groups"]))
+                res = await tool("edit_mock_rules", {"kind": "map_local", "operations": [
+                    {"op": "update_group", "id": sub["id"], "fields": {"parent_id": None}},
+                ]})
+                check("MCP: update_group moves a subgroup to the top level",
+                      all("parent_id" not in g for g in res["groups"]), str(res["groups"]))
+                try:
+                    await tool("edit_mock_rules", {"kind": "map_local", "operations": [
+                        {"op": "update_group", "id": parent, "fields": {"parent_id": parent}},
+                    ]})
+                    check("MCP: a group can't be nested in itself", False, "no error")
+                except RuntimeError as e:
+                    check("MCP: a group can't be nested in itself", "inside itself" in str(e), str(e)[:90])
+        await ui.send(json.dumps({"type": "UPDATE_MAP_LOCAL_RULES", "rules": [], "groups": []}))
+        await asyncio.sleep(0.2)
     if shim and sys.platform != "win32":
         await probe(shim, [], "launcher")
 
@@ -1693,6 +1834,7 @@ async def main():
         await test_restore_edge_cases(ws_port)
         await test_edit_user_rules(ws_port)
         await test_rule_groups(ws_port)
+        await test_nested_rule_groups(ws_port)
         await test_rule_validation(ws_port)
         await test_list_since_seq(ws_port)
         await test_scenario_ownership(ws_port)

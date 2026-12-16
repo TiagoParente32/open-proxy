@@ -88,9 +88,10 @@ GROUP_OPS = {"add_group", "update_group", "delete_group"}
 RULE_OPS = {"add", "update", "delete", "move"} | GROUP_OPS
 
 # The UI's group palette (ui/src/composables/useRuleGroups.js). A group is
-# {id, name, color}; the UI adds a `collapsed` flag it keeps to itself.
+# {id, name, color} plus `parent_id` when it's a subgroup of another; the UI
+# adds a `collapsed` flag it keeps to itself.
 GROUP_COLORS = {"grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"}
-GROUP_FIELDS = {"name", "color"}
+GROUP_FIELDS = {"name", "color", "parent_id"}
 MAX_GROUP_NAME = 60
 
 AGENT_MESSAGE_TYPES = {
@@ -722,8 +723,11 @@ class AgentApiMixin:
 
     @staticmethod
     def _group_view(group):
-        return {"id": group.get("id"), "name": group.get("name") or "",
+        view = {"id": group.get("id"), "name": group.get("name") or "",
                 "color": group.get("color") or "grey"}
+        if group.get("parent_id") is not None:
+            view["parent_id"] = group["parent_id"]
+        return view
 
     @staticmethod
     def _normalise_group(raw, where):
@@ -738,33 +742,77 @@ class AgentApiMixin:
         return {"name": name, "color": color}
 
     @staticmethod
-    def _without_empty_groups(rules, groups):
-        """A group lives as long as its rules — mirrors the UI's
-        `withoutEmptyGroups` so an agent and the sidebar agree."""
-        used = {str(r.get("group_id")) for r in rules if r.get("group_id") is not None}
-        return [g for g in groups if str(g.get("id")) in used]
+    def _group_paths(groups):
+        """Each group's id -> the ids of the groups from the top level down to
+        it, itself last. Mirrors the UI's `parentOf`: a parent that no longer
+        exists, or one that would put a group inside itself, counts as none."""
+        by_id = {str(g.get("id")): g for g in groups}
 
-    @staticmethod
-    def _group_contiguous(rules, groups):
-        """The list with every group's rules next to each other, each group
-        sitting where its first rule does — the UI's own invariant, so what
-        the agent reads back is the order the sidebar shows and the proxy
-        matches in. Rules pointing at a group that no longer exists are
-        ungrouped rather than hidden."""
-        known = {str(g.get("id")) for g in groups}
-        blocks, by_group = [], {}
+        def parent(gid):
+            pid = by_id[gid].get("parent_id")
+            if pid is None or str(pid) not in by_id:
+                return None
+            seen, a = set(), str(pid)
+            while a is not None and a not in seen:
+                if a == gid:
+                    return None
+                seen.add(a)
+                up = by_id[a].get("parent_id")
+                a = str(up) if up is not None and str(up) in by_id else None
+            return str(pid)
+
+        paths = {}
+        for gid in by_id:
+            path, a = [], gid
+            while a is not None:
+                path.insert(0, a)
+                a = parent(a)
+            paths[gid] = path
+        return paths
+
+    @classmethod
+    def _without_empty_groups(cls, rules, groups):
+        """A group lives as long as its rules, its subgroups' included —
+        mirrors the UI's `withoutEmptyGroups` so an agent and the sidebar
+        agree."""
+        paths = cls._group_paths(groups)
+        used = set()
         for r in rules:
             gid = r.get("group_id")
-            if gid is None or str(gid) not in known:
+            if gid is not None and str(gid) in paths:
+                used.update(paths[str(gid)])
+        return [g for g in groups if str(g.get("id")) in used]
+
+    @classmethod
+    def _group_contiguous(cls, rules, groups):
+        """The list with every group's rules, its subgroups' included, next
+        to each other, each group sitting where its first rule does — the
+        UI's own invariant, so what the agent reads back is the order the
+        sidebar shows and the proxy matches in. Rules pointing at a group
+        that no longer exists are ungrouped rather than hidden."""
+        paths = cls._group_paths(groups)
+        top, blocks = [], {}
+        for r in rules:
+            gid = r.get("group_id")
+            if gid is not None and str(gid) not in paths:
                 r.pop("group_id", None)
-                blocks.append([r])
-                continue
-            block = by_group.get(str(gid))
-            if block is None:
-                block = by_group[str(gid)] = []
-                blocks.append(block)
-            block.append(r)
-        return [r for block in blocks for r in block]
+                gid = None
+            into = top
+            for a in (paths[str(gid)] if gid is not None else []):
+                block = blocks.get(a)
+                if block is None:
+                    block = blocks[a] = []
+                    into.append(block)
+                into = block
+            into.append(r)
+
+        def flatten(items):
+            for item in items:
+                if isinstance(item, list):
+                    yield from flatten(item)
+                else:
+                    yield item
+        return list(flatten(top))
 
     @staticmethod
     def _user_rule_view(rule, kind):
@@ -807,6 +855,18 @@ class AgentApiMixin:
                     return g
             have = ", ".join(f"{g.get('name') or 'untitled'} (id {g.get('id')})" for g in groups) or "none"
             raise KeyError(f"{where}: no {kind} group with id {group_id!r}; groups: {have}")
+
+        def set_parent(group, parent_id, where):
+            # null moves the group to the top level.
+            if parent_id is None:
+                group.pop("parent_id", None)
+                return
+            parent = find_group(parent_id, f"{where}.parent_id")
+            path = self._group_paths(groups).get(str(parent["id"]), [])
+            if str(group.get("id")) in path:
+                raise ValueError(f"{where} can't put group {group.get('id')!r} inside itself "
+                                 "or one of its own subgroups")
+            group["parent_id"] = parent["id"]
 
         def set_group(rule, group_id, where):
             # null takes the rule out of its group.
@@ -888,6 +948,8 @@ class AgentApiMixin:
                     raise ValueError(f"{where} group has unknown fields {sorted(unknown)}")
                 group = self._normalise_group(raw, where)
                 group["id"] = self._new_rule_id()
+                if raw.get("parent_id") is not None:
+                    set_parent(group, raw["parent_id"], where)
                 groups.append(group)
                 # The id isn't known until the batch runs, so the rules that
                 # should start out in the group come along in the same op. A
@@ -900,7 +962,10 @@ class AgentApiMixin:
                                      "a group with no rules in it is removed")
                 for rid in ids:
                     rules[find(rid, f"{where}.rule_ids")]["group_id"] = group["id"]
-                summary.append(("add_group", group))
+                parent = find_group(group["parent_id"], where) if "parent_id" in group else None
+                # The parent's name rides along for the activity banner.
+                summary.append(("add_group", group, parent.get("name") or "untitled") if parent
+                               else ("add_group", group))
 
             elif name == "update_group":
                 group = find_group(op.get("id"), where)
@@ -912,16 +977,25 @@ class AgentApiMixin:
                     raise ValueError(f"{where} has unknown fields {sorted(unknown)}; "
                                      f"allowed: {sorted(GROUP_FIELDS)}")
                 group.update(self._normalise_group({**group, **fields}, where))
+                if "parent_id" in fields:
+                    set_parent(group, fields["parent_id"], where)
                 summary.append(("update_group", group, sorted(fields)))
 
             elif name == "delete_group":
-                # Dissolves the group; its rules stay, just ungrouped. Deleting
-                # the rules too is a separate, explicit `delete` per rule.
+                # Dissolves the group; its rules and subgroups stay, moved up
+                # into the group it sat in (or out of any, at the top level).
+                # Deleting the rules too is a separate, explicit `delete` per rule.
                 group = find_group(op.get("id"), where)
+                path = self._group_paths(groups)[str(group["id"])]
+                parent_id = next((g["id"] for g in groups if len(path) > 1
+                                  and str(g.get("id")) == path[-2]), None)
                 groups.remove(group)
-                for r in rules:
-                    if str(r.get("group_id")) == str(group["id"]):
-                        r.pop("group_id", None)
+                for item, key in [(r, "group_id") for r in rules] + [(g, "parent_id") for g in groups]:
+                    if str(item.get(key)) == str(group["id"]):
+                        if parent_id is None:
+                            item.pop(key, None)
+                        else:
+                            item[key] = parent_id
                 summary.append(("delete_group", group))
 
         rules = self._group_contiguous(rules, groups)
@@ -1230,10 +1304,13 @@ class AgentApiMixin:
             if len(ops) == 1:
                 op = ops[0]
                 rule = op[1]
-                extra = f" ({', '.join(op[2])})" if op[0].startswith("update") and len(op) > 2 else ""
+                extra = ""
+                if op[0].startswith("update") and len(op) > 2:
+                    extra = f" ({', '.join('parent group' if f == 'parent_id' else f for f in op[2])})"
                 if op[0] in GROUP_OPS:
                     name = rule.get("name") or "untitled"
-                    return "rules", f"{verbs[op[0]]} “{name}” in your {noun}s{extra}", surface
+                    inside = f" inside “{op[2]}”" if op[0] == "add_group" and len(op) > 2 else ""
+                    return "rules", f"{verbs[op[0]]} “{name}”{inside} in your {noun}s{extra}", surface
                 name = rule.get("label") or f"{rule.get('method', '')} {rule.get('pattern', '')}".strip()
                 return "rules", f"{verbs[op[0]]} your {noun} “{name}”{extra}", surface
             counts = {}

@@ -97,8 +97,11 @@ export const importRules = (event, rulesRef, groupsRef = null) => {
                     for (const g of importedGroups) {
                         if (!g || g.id == null) continue;
                         const hit = have.get(String(g.id));
-                        if (hit) Object.assign(hit, { name: g.name ?? hit.name, color: g.color ?? hit.color });
-                        else groupList.push({ id: g.id, name: g.name || '', color: g.color || 'grey', collapsed: !!g.collapsed });
+                        // `parent_id` nests a group; one naming a group that
+                        // isn't there just sits at the top level.
+                        const parent = g.parent_id != null ? { parent_id: g.parent_id } : {};
+                        if (hit) Object.assign(hit, { name: g.name ?? hit.name, color: g.color ?? hit.color }, parent);
+                        else groupList.push({ id: g.id, name: g.name || '', color: g.color || 'grey', collapsed: !!g.collapsed, ...parent });
                     }
                 }
                 const known = new Set((groupList || []).map(g => String(g.id)));
@@ -302,8 +305,9 @@ export const agentLabel = computed(() => {
 // Map Local
 export const showMapModal = ref(false)
 export const mapLocalRules = ref(loadState('mapLocalRules', []))
-// Chrome-style groups over the rule list: { id, name, color, collapsed }.
-// A rule joins one via `group_id`; see composables/useRuleGroups.js.
+// Chrome-style groups over the rule list: { id, name, color, collapsed, parent_id? }.
+// A rule joins one via `group_id`, a subgroup its parent via `parent_id`; see
+// composables/useRuleGroups.js.
 export const mapLocalGroups = ref(withoutEmptyGroups(mapLocalRules.value, loadState('mapLocalGroups', [])))
 export const enableMapLocal = ref(mapLocalRules.value.length > 0 ? loadState('enableMapLocal', true) : false)
 export const selectedRuleId = ref(null)
@@ -847,6 +851,7 @@ const mergeAgentGroups = (current, incoming) => {
     return incoming.map(g => ({
         id: g.id, name: g.name || '', color: g.color || 'grey',
         collapsed: collapsed.get(String(g.id)) || false,
+        ...(g.parent_id != null ? { parent_id: g.parent_id } : {}),
     }))
 }
 
