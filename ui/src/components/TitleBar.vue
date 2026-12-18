@@ -106,6 +106,7 @@ const MENUS = [
     label: 'Help',
     items: [
       { label: 'Check for Updates', action: () => op()?.checkForUpdates() },
+      { label: 'What’s New…',       action: () => op()?.showWhatsNew() },
       { type: 'separator' },
       { label: 'Keyboard Shortcuts…', action: () => op()?.openShortcuts(), hint: 'Ctrl+⇧/' },
       { type: 'separator' },

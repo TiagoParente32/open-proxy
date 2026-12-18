@@ -133,8 +133,10 @@ chore: bump electron-builder
 Releases are fully automated by [`.github/workflows/release.yml`](.github/workflows/release.yml):
 
 1. A maintainer adds the `release` label to a pull request.
-2. When that PR is squash-merged into `main`, the workflow bumps the version in `package.json`, tags the commit, builds macOS, Windows and Linux artifacts, and publishes a GitHub Release.
-3. Running apps pick up the new version through the in-app auto-updater.
+2. When that PR is squash-merged into `main`, the workflow bumps the version in `package.json`, adds an entry to [`CHANGELOG.md`](CHANGELOG.md), tags the commit, builds macOS, Windows and Linux artifacts, and publishes a GitHub Release.
+3. Running apps pick up the new version through the in-app auto-updater, and show the new changelog entries in a "What's New" dialog on their first launch after the update.
+
+The changelog entry covers every PR merged since the last release, not only the labelled one. Each PR contributes its title, so write titles users can read: "Let rule groups nest inside other groups", not "fix groups". Titles starting `ci:`, `chore:`, `docs:`, `test:` or `build:` are left out. To say more than the title, fill in the optional **Release notes** section of the description with one bullet per change; `none` there leaves the PR out. Write them for users, not reviewers: what they can now do, or what no longer goes wrong. Don't edit `CHANGELOG.md` by hand in a PR; the workflow writes it.
 
 Contributors do not need to touch version numbers; leave `package.json` and `version.json` alone in your PR.
 
