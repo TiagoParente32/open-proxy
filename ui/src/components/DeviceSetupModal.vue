@@ -132,6 +132,8 @@ watch(() => showDeviceSetupModal.value && (isPhysicalDevice.value || deviceSetup
 const platform = computed(() =>
   deviceSetupType.value === 'android_device' ? 'android' : deviceSetupType.value === 'ios_device' ? 'ios' : 'any'
 )
+// The OS of this computer, for the firewall note under the certificate QR code.
+const hostOS = window.electronAPI?.platform === 'win32' ? 'windows' : window.electronAPI?.platform === 'darwin' ? 'mac' : 'other'
 // With an allow list, mitmproxy passes every other host through untouched, so
 // only those hosts can show HTTPS working.
 const allowOnly = computed(() => proxyHostFilterMode.value === 'allow' && proxyAllowHosts.value.length > 0)
@@ -953,6 +955,25 @@ const footerInstallAll = computed(() => {
                       <span class="ds-fine">Or open <code class="ic">{{ certUrl }}</code> in its browser. It works with or without the proxy set.</span>
                     </div>
                   </div>
+                  <details v-if="hostOS !== 'other'" class="ds-details">
+                    <summary>Page won't load on the phone?</summary>
+                    <template v-if="hostOS === 'mac'">
+                      <p class="form-hint">
+                        The macOS firewall is probably blocking OpenProxy. Open
+                        <strong>System Settings › Network › Firewall › Options</strong>, set <strong>OpenProxy-server</strong>
+                        to <strong>Allow incoming connections</strong>, make sure <strong>Block all incoming connections</strong>
+                        is off, then restart OpenProxy. The same block also stops VPN Mode and the Wi-Fi proxy.
+                      </p>
+                      <p class="form-hint">After an update, macOS may ask again. Click <strong>Allow</strong>.</p>
+                    </template>
+                    <p v-else class="form-hint">
+                      Windows Firewall is probably blocking OpenProxy. Open
+                      <strong>Windows Security › Firewall &amp; network protection › Allow an app through firewall</strong>
+                      and tick <strong>OpenProxy-server</strong> for <strong>Private</strong> networks, then restart OpenProxy.
+                      The same block also stops VPN Mode and the Wi-Fi proxy.
+                    </p>
+                    <p class="form-hint">Also check that the phone is on the same Wi-Fi as this computer.</p>
+                  </details>
                 </template>
 
                 <!-- Install & trust -->
@@ -971,8 +992,19 @@ const footerInstallAll = computed(() => {
                     <template v-if="platform !== 'ios'">
                       <li>
                         <strong v-if="platform === 'any'">Android: </strong>
-                        <strong>Settings › Security › Encryption &amp; Credentials › Install a certificate › CA Certificate</strong>,
-                        then pick <code class="ic">openproxy-ca.crt</code> from Downloads.
+                        Tapping the downloaded file doesn't install it on Android 11 and later. Open <strong>Settings</strong>,
+                        search for <strong>CA certificate</strong>, tap <strong>Install anyway</strong>, then pick
+                        <code class="ic">openproxy-ca.crt</code> from Downloads. The phone needs a screen lock (PIN, pattern or password).
+                        <details class="ds-details">
+                          <summary>Where the menu is on each Android version</summary>
+                          <ul class="ds-android-paths">
+                            <li><strong>Android 13 to 16 (Pixel and most phones):</strong> Settings › Security &amp; privacy › More security &amp; privacy › Encryption &amp; credentials › Install a certificate › CA certificate</li>
+                            <li><strong>Android 11 and 12:</strong> Settings › Security › Advanced (or More security settings) › Encryption &amp; credentials › Install a certificate › CA certificate</li>
+                            <li><strong>Android 10 and older:</strong> Settings › Security (› Advanced) › Encryption &amp; credentials › Install from storage, or tap the downloaded file. Give it any name and choose <strong>VPN and apps</strong>.</li>
+                            <li><strong>Samsung (One UI):</strong> Settings › Security and privacy (older: Biometrics and security) › More security settings (older: Other security settings) › Install from device storage › CA certificate</li>
+                          </ul>
+                          <p class="form-hint">To check it worked, open <strong>Encryption &amp; credentials › Trusted credentials › User</strong>. The certificate is listed as mitmproxy.</p>
+                        </details>
                       </li>
                     </template>
                     <template v-if="platform !== 'android'">
@@ -1131,7 +1163,7 @@ const footerInstallAll = computed(() => {
                 <pre v-if="pushTargetSerial && certPushStatus[pushTargetSerial]?.logs?.length && (certPushStatus[pushTargetSerial].state === 'pushing' || certPushStatus[pushTargetSerial].state === 'error')"
                      class="code-block ds-log">{{ certPushStatus[pushTargetSerial].logs.join('\n') }}</pre>
               </li>
-              <li>Go to <strong>Settings → Security → Encryption &amp; Credentials → Install a certificate → CA Certificate</strong> and install the downloaded file.</li>
+              <li>Install the downloaded file: on Android 11 and later go to <strong>Settings → Security &amp; privacy → More security &amp; privacy → Encryption &amp; credentials → Install a certificate → CA certificate</strong> (Android 11–12: <strong>Settings → Security → Advanced → Encryption &amp; credentials</strong>). On Android 10 and older use <strong>Install from storage</strong> in the same menu. Searching Settings for <strong>CA certificate</strong> works on every version.</li>
               <li>For app-level interception (HTTPS in your own apps), also check the <strong>App Config</strong> tab.</li>
             </ol>
           </template>
@@ -1449,6 +1481,8 @@ export https_proxy=http://{{ proxyIP }}:{{ proxyPort }}</pre>
 .ds-guide-p { margin: 0 0 8px; }
 .ds-guide-p .ds-fine { display: block; margin-top: 6px; }
 .ds-guide-howto { margin: 0; }
+.ds-android-paths { margin: 8px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.6; color: var(--fg-muted); }
+.ds-android-paths > li + li { margin-top: 4px; }
 .ds-guide-warn { margin-bottom: 10px; }
 .ds-gstep-body .ds-qr-inline { margin-top: 0; align-items: flex-start; }
 /* Below the VPN toggle group, so it needs its own space. */
