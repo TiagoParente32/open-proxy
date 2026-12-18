@@ -4,6 +4,12 @@ What changed in each OpenProxy release. The release workflow writes each
 entry from the "Release notes" section of the pull requests it ships, and
 the app shows it in its "What's New" dialog after an update.
 
+## 1.0.37 — 2026-12-18
+
+- Let rule groups nest inside other groups ([#81](https://github.com/TiagoParente32/open-proxy/pull/81))
+- After an update, a **What's New** dialog shows what changed since the version you last used. You can open it any time from Help › What's New… ([#82](https://github.com/TiagoParente32/open-proxy/pull/82))
+- Explain the firewall block and per-version Android certificate steps ([#80](https://github.com/TiagoParente32/open-proxy/pull/80))
+
 ## 1.0.36 — 2026-12-15
 
 - Label the inspector actions and show long URLs in full ([#79](https://github.com/TiagoParente32/open-proxy/pull/79))
