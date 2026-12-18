@@ -527,6 +527,11 @@ function setupMenu () {
           { type: 'separator' },
         ] : []),
         {
+          label: 'What’s New…',
+          click: () => win?.webContents.executeJavaScript('window.__op?.showWhatsNew()'),
+        },
+        { type: 'separator' },
+        {
           label: 'Keyboard Shortcuts…',
           accelerator: 'CmdOrCtrl+Shift+/',
           click: () => win?.webContents.executeJavaScript('window.__op?.openShortcuts()'),

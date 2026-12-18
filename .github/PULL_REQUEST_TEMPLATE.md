@@ -6,6 +6,13 @@
 
 Closes #
 
+## Release notes
+
+<!-- Optional. Left empty, the PR title goes in the app's "What's New" dialog and
+     the GitHub release (titles starting "ci:", "chore:", "docs:", "test:" or
+     "build:" are left out). Fill it in to say more: one bullet per user-facing
+     change, in plain words. Write "none" to leave the PR out. -->
+
 ## Type of change
 
 - [ ] 🐛 Bug fix

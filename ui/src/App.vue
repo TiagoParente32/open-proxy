@@ -29,6 +29,8 @@ import IgnoreHostsModal from './components/IgnoreHostsModal.vue'
 import OnboardingModal from './components/OnboardingModal.vue'
 import KeyboardShortcutsModal from './components/KeyboardShortcutsModal.vue'
 import ThemesModal from './components/ThemesModal.vue'
+import WhatsNewModal from './components/WhatsNewModal.vue'
+import { changelog, compareVersions, entriesBetween } from './changelog'
 import OsProxyWarningModal from './components/OsProxyWarningModal.vue'
 import CertTrustModal from './components/CertTrustModal.vue'
 import AgentActivityBanner from './components/AgentActivityBanner.vue'
@@ -148,6 +150,7 @@ onMounted(() => {
     openShortcuts:    () => { showShortcutsModal.value = true },
     openThemes:       () => { closeAllModals(); showThemesModal.value = true },
     showOnboarding:   () => { closeAllModals(); showOnboardingModal.value = true },
+    showWhatsNew:     () => { whatsNew.value = { entries: changelog.slice(0, WHATS_NEW_RECENT), from: '' } },
   }
 
   const handleGlobalKey = (e) => {
@@ -169,7 +172,8 @@ onMounted(() => {
     else if (cmd && shift && e.code === 'Slash') { e.preventDefault(); showShortcutsModal.value = true }
     else if (e.key === 'Escape') {
       // Close the topmost open modal first
-      if      (showShortcutsModal.value)    showShortcutsModal.value    = false
+      if      (whatsNew.value)              whatsNew.value              = null
+      else if (showShortcutsModal.value)    showShortcutsModal.value    = false
       else if (showThemesModal.value)       showThemesModal.value       = false
       else if (showOnboardingModal.value)   onboardingModalRef.value ? onboardingModalRef.value.finish() : (showOnboardingModal.value = false)
       else if (showIgnoreHostsModal.value)  showIgnoreHostsModal.value  = false
@@ -210,16 +214,6 @@ const showThemesModal = ref(false)
 // updates and it must never be shown again automatically.
 const ONBOARDING_INTRODUCED_VERSION = '1.0.5'
 
-const compareVersions = (a, b) => {
-  const pa = String(a).split('.').map(Number)
-  const pb = String(b).split('.').map(Number)
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const diff = (pa[i] || 0) - (pb[i] || 0)
-    if (diff !== 0) return diff
-  }
-  return 0
-}
-
 const hasOnboarded = !!localStorage.getItem('openproxyOnboardingDone')
 const onboardedVersion = localStorage.getItem('openproxyOnboardingVersion')
 // Any pre-existing openproxy_* setting means this isn't a fresh install.
@@ -231,6 +225,24 @@ const needsOnboarding = !hasOnboarded && (
 )
 
 const showOnboardingModal = ref(needsOnboarding)
+
+// "What's New" after an update: the changelog entries between the version
+// this install last ran and this one, shown once. A fresh install, or one
+// getting the onboarding flow, has nothing to catch up on. An install from
+// before this was tracked only knows it updated, not from where, so it gets
+// this version's notes alone rather than the whole history.
+const LAST_SEEN_KEY = 'openproxyLastSeenVersion'
+const WHATS_NEW_RECENT = 5   // releases shown from Help › What's New…
+const lastSeenVersion = localStorage.getItem(LAST_SEEN_KEY)
+const whatsNew = ref(null)   // { entries, from } while the dialog is open
+
+if (hasPriorInstallData && !needsOnboarding && lastSeenVersion !== appVersion) {
+  const entries = lastSeenVersion
+    ? (compareVersions(lastSeenVersion, appVersion) < 0 ? entriesBetween(lastSeenVersion, appVersion) : [])
+    : changelog.filter(e => compareVersions(e.version, appVersion) === 0)
+  if (entries.length) whatsNew.value = { entries, from: lastSeenVersion || '' }
+}
+localStorage.setItem(LAST_SEEN_KEY, appVersion)
 const onboardingModalRef = ref(null)
 // Whether there is pre-existing user data to prefill the onboarding steps with
 // (vs. a truly blank/fresh install where defaults make more sense).
@@ -611,6 +623,8 @@ const openBreakpointModalFromContext = () => {
     <OnboardingModal v-if="showOnboardingModal" ref="onboardingModalRef" :app-version="appVersion" :prefill="onboardingPrefill" @done="showOnboardingModal = false" />
     <KeyboardShortcutsModal v-if="showShortcutsModal" @close="showShortcutsModal = false" />
     <ThemesModal v-if="showThemesModal" @close="showThemesModal = false" />
+    <WhatsNewModal v-if="whatsNew" :entries="whatsNew.entries" :from="whatsNew.from" :current="appVersion"
+                   @close="whatsNew = null" />
   </div>
 </template>
 
