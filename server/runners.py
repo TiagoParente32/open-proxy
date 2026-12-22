@@ -37,7 +37,9 @@ async def run_proxy_forever(bridge, proxy_port):
             # cert download page. Private-network IPs are exempt from that upgrade, so we
             # also serve the same onboarding app on the device's own LAN IP — used by the
             # physical-device setup instructions/QR code. Kept in sync by _watch_local_ip().
-            ip_onboarding = asgiapp.WSGIApp(_onboarding_wsgi_app, system_helpers.LOCAL_IP, None)
+            # Port 80 only: with None it also swallowed proxied requests to the cert
+            # server (:8899), serving mitmproxy's page instead of openproxy-ca.crt.
+            ip_onboarding = asgiapp.WSGIApp(_onboarding_wsgi_app, system_helpers.LOCAL_IP, 80)
             master.addons.add(ip_onboarding)
             bridge._ip_onboarding_addon = ip_onboarding
             bridge._master = master

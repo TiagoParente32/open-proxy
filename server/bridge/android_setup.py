@@ -296,7 +296,7 @@ class AndroidSetupMixin:
                 }))
                 return
 
-            dest_path = "/sdcard/Download/mitmproxy-ca-cert.cer"
+            dest_path = "/sdcard/Download/openproxy-ca.cer"
             cmd = [adb_cmd] + serial_flag + ["push", cert_path, dest_path]
             await log(f"Running: {' '.join(cmd)}")
 
