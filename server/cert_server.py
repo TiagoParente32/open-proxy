@@ -52,6 +52,7 @@ section{{background:var(--card);border:1px solid var(--line);border-radius:14px;
 h2{{font-size:15px;margin:0 0 6px}}
 a.btn{{display:block;text-align:center;padding:14px;border-radius:12px;background:linear-gradient(#3b8bff,var(--accent));color:#fff;text-decoration:none;font-weight:600}}
 ol{{padding-left:20px;margin:0}}ul{{padding-left:18px;color:var(--muted);font-size:14px}}
+p.note{{color:var(--muted);font-size:14px;margin:10px 0 0}}
 ul.dl{{list-style:none;padding:0;margin:0}}ul.dl a{{color:var(--accent);font-weight:600;margin-right:6px}}
 code{{font-size:14px}}small{{color:var(--muted);display:block;text-align:center}}
 </style></head><body><main>
@@ -61,15 +62,23 @@ code{{font-size:14px}}small{{color:var(--muted);display:block;text-align:center}
 <ol><li>Download the certificate above. On Android 11 and later, tapping the file doesn't install it.</li>
 <li>Open Settings and search for <b>CA certificate</b>, or go to:
 <ul>
-<li>Android 13 to 16: Security &amp; privacy › More security &amp; privacy › Encryption &amp; credentials › Install a certificate › CA certificate</li>
-<li>Android 11 and 12: Security › Advanced › Encryption &amp; credentials › Install a certificate › CA certificate</li>
-<li>Android 10 and older: Security › Encryption &amp; credentials › Install from storage</li>
-<li>Samsung: Security and privacy › More security settings › Install from device storage › CA certificate</li>
+<li><b>Android 13 to 16</b> (Pixel and most phones): Security &amp; privacy › More security &amp; privacy › Encryption &amp; credentials › Install a certificate › CA certificate</li>
+<li><b>Android 11 and 12:</b> Security › Advanced (or More security settings) › Encryption &amp; credentials › Install a certificate › CA certificate</li>
+<li><b>Android 10 and older:</b> Security (› Advanced) › Encryption &amp; credentials › Install from storage, or tap the downloaded file. Give it any name and choose <b>VPN and apps</b>.</li>
+<li><b>Samsung (One UI):</b> Security and privacy (older: Biometrics and security) › More security settings (older: Other security settings) › Install from device storage › CA certificate</li>
 </ul></li>
-<li>Tap <b>Install anyway</b> and choose <code>{filename}</code> from Downloads. The phone needs a screen lock.</li></ol></section>
-<section><h2>iOS</h2>
-<ol><li>Settings › General › VPN &amp; Device Management › install the profile.</li>
-<li>Settings › General › About › Certificate Trust Settings › turn it on.</li></ol></section>
+<li>Tap <b>Install anyway</b> and choose <code>{filename}</code> from Downloads. The phone needs a screen lock.</li>
+<li>To check: Encryption &amp; credentials › Trusted credentials › User lists <b>mitmproxy</b>.</li></ol>
+<p class="note">Since Android 7, apps only trust this certificate if they opt in with a <code>network_security_config</code> (debug builds). Browsers work without it.</p></section>
+<section><h2>iOS and iPadOS</h2>
+<ol><li>Open this page in <b>Safari</b> and tap Download certificate, then <b>Allow</b>. Other browsers can't install profiles.</li>
+<li>Install the profile:
+<ul>
+<li><b>iOS 15 and later:</b> Settings › General › VPN &amp; Device Management › the profile › Install (or tap <b>Profile Downloaded</b> at the top of Settings)</li>
+<li><b>iOS 12.2 to 14:</b> Settings › General › Profiles › the profile › Install (or <b>Profile Downloaded</b>)</li>
+<li><b>iOS 12.1 and older:</b> the install screen opens right after the download.</li>
+</ul></li>
+<li>Settings › General › About › Certificate Trust Settings › turn <b>mitmproxy</b> on. Without this, HTTPS still fails (iOS 10.3 and later).</li></ol></section>
 <section><h2>Desktop</h2>
 <ul class="dl"><li><a href="/cert/pem">Download .pem</a> macOS, Linux, Firefox</li>
 <li><a href="/cert/p12">Download .p12</a> Windows</li></ul></section>
