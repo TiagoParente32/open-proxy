@@ -10,8 +10,11 @@ from mitmproxy.addons.onboardingapp import app as _onboarding_wsgi_app
 from server.constants import APP_VERSION
 from server.updater import check_for_updates
 from server import system_helpers
-from server.cert_server import run_cert_server_forever
+from server.cert_server import brand_onboarding_app, run_cert_server_forever
 from server.system_helpers import _watch_local_ip
+
+# Same Flask app serves mitm.it (mitmproxy's own addon) and the LAN IP addon below.
+brand_onboarding_app(_onboarding_wsgi_app)
 
 # Global refs so background threads can reach the bridge and its event loop
 _global_bridge = None
