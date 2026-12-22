@@ -4,6 +4,10 @@ What changed in each OpenProxy release. The release workflow writes each
 entry from the "Release notes" section of the pull requests it ships, and
 the app shows it in its "What's New" dialog after an update.
 
+## 1.0.39 — 2026-12-22
+
+- Brand the certificate pages with the OpenProxy logo and design ([#84](https://github.com/TiagoParente32/open-proxy/pull/84))
+
 ## 1.0.38 — 2026-12-22
 
 - Serve openproxy-ca.crt from the QR link when the phone uses the proxy ([#83](https://github.com/TiagoParente32/open-proxy/pull/83))
